@@ -1,0 +1,9 @@
+# Runtime (already installed in .venv)
+agentscope==2.0.13
+starlette>=1.10
+uvicorn>=0.57
+PyYAML>=6.0
+pypdf>=7.4
+python-multipart>=0.0.34
+# Tests
+httpx>=0.29

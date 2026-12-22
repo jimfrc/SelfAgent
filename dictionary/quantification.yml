@@ -1,0 +1,241 @@
+# 量化参数与指标口径表（知识助手 Agent 引用的“量化”单一来源）
+# - thresholds / compression / budgets / significance 被 Router、Prefetch、Skill 与工具共同引用
+# - metrics 为可计算指标口径，dictionary_compute 按 formula 安全求值
+version: 1
+
+thresholds:
+  # 估计 token 数 ≤ 该值且结构清晰时，Skill 走“单遍通读”
+  single_pass_tokens: 12000
+  # 超过阈值时按标题/长度切块，单块 token 区间
+  chunk_tokens:
+    min: 1200
+    max: 2000
+  # 超长节按段落滑窗切分时的重叠段数
+  chunk_overlap_paragraphs: 2
+  # 路由兜底：附件估计 token 数超过该值视为“长文附件”
+  long_attachment_tokens: 12000
+  # attachment_read 单次返回的最大字符数
+  read_tool_max_chars: 12000
+  # attachment_find 默认返回条数
+  find_top_k_default: 5
+  # attachment_find 单块最大返回字符数
+  find_snippet_chars: 400
+  # attachment_build_cards 单次最多生成证据卡的块数
+  max_card_chunks: 80
+
+compression:
+  # 目标压缩率：最终正文长度 / 原文长度
+  target_ratio:
+    min: 0.08
+    max: 0.15
+  # 用户篇幅修饰对应的压缩率参考
+  detail_modifiers:
+    精简: 0.05
+    概要: 0.08
+    标准: 0.12
+    详细: 0.20
+
+budgets:
+  router:
+    history_turns: 3
+    per_user_chars: 400
+    per_assistant_chars: 500
+    history_total_chars: 1800
+    timeout_seconds: 2.5
+    default_mode: medium
+    max_decisions_retained: 50
+    # mode → 主模型档位与 ReAct 迭代上限
+    tiers:
+      simple:
+        tier: fast
+        max_iters: 3
+      medium:
+        tier: standard
+        max_iters: 8
+      complex:
+        tier: strong
+        max_iters: 24
+  prefetch:
+    history_turns: 3
+    per_user_chars: 400
+    per_assistant_chars: 500
+    history_total_chars: 1800
+    timeout_seconds: 8.0
+    max_chars: 600
+    max_facts: 5
+    ttl_seconds: 600
+    max_summary_fact_chars: 200
+
+significance:
+  # 证据卡要点四维打分权重（合计 = 1.0）
+  weights:
+    goal_relevance: 0.40
+    structural_emphasis: 0.25
+    information_density: 0.20
+    novelty: 0.15
+  # 结构/作者强调信号词
+  structural_signals:
+    - 摘要
+    - 结论
+    - 总结
+    - 关键
+    - 建议
+    - 风险
+    - 重要
+    - 注意
+    - 综上
+    - 决议
+  # 信息密度信号词（结论、决策、数字、因果）
+  density_signals:
+    - 决议
+    - 决定
+    - 金额
+    - 期限
+    - 指标
+    - 同比
+    - 环比
+    - 增长
+    - 下降
+    - 占比
+    - 导致
+    - 因为
+    - 因此
+    - 必须
+    - 不得
+
+# 可计算指标口径：formula 仅允许 + - * / ** 与括号，变量名来自 inputs
+metrics:
+  yoy_growth:
+    name: 同比增长率
+    aliases: [同比, 同比增长, 同比增速, yoy]
+    category: financial
+    unit: "%"
+    inputs: [current, previous]
+    formula: "(current - previous) / abs(previous) * 100"
+    description: 本期数值相对上年同期数值的变动百分比；previous 为 0 时不可计算。
+  mom_growth:
+    name: 环比增长率
+    aliases: [环比, 环比增长, 环比增速, mom]
+    category: financial
+    unit: "%"
+    inputs: [current, previous]
+    formula: "(current - previous) / abs(previous) * 100"
+    description: 本期数值相对上一期数值的变动百分比。
+  gross_margin:
+    name: 毛利率
+    aliases: [毛利率, gross_margin, gross margin]
+    category: financial
+    unit: "%"
+    inputs: [revenue, cost]
+    formula: "(revenue - cost) / revenue * 100"
+    description: (营业收入 - 营业成本) / 营业收入 × 100%。cost 传入营业成本。
+  net_margin:
+    name: 净利率
+    aliases: [净利率, 销售净利率, net_margin, net margin]
+    category: financial
+    unit: "%"
+    inputs: [net_profit, revenue]
+    formula: "net_profit / revenue * 100"
+    description: 净利润 / 营业收入 × 100%。
+  roe:
+    name: 净资产收益率
+    aliases: [ROE, 净资产收益率, 权益净利率]
+    category: financial
+    unit: "%"
+    inputs: [net_profit, equity]
+    formula: "net_profit / equity * 100"
+    description: 净利润 / 平均净资产 × 100%。
+  roa:
+    name: 总资产收益率
+    aliases: [ROA, 总资产收益率]
+    category: financial
+    unit: "%"
+    inputs: [net_profit, total_assets]
+    formula: "net_profit / total_assets * 100"
+    description: 净利润 / 平均总资产 × 100%。
+  debt_ratio:
+    name: 资产负债率
+    aliases: [资产负债率, 负债率, debt_ratio]
+    category: financial
+    unit: "%"
+    inputs: [total_liabilities, total_assets]
+    formula: "total_liabilities / total_assets * 100"
+    description: 总负债 / 总资产 × 100%。
+  current_ratio:
+    name: 流动比率
+    aliases: [流动比率, current_ratio]
+    category: financial
+    unit: "倍"
+    inputs: [current_assets, current_liabilities]
+    formula: "current_assets / current_liabilities"
+    description: 流动资产 / 流动负债。
+  quick_ratio:
+    name: 速动比率
+    aliases: [速动比率, quick_ratio]
+    category: financial
+    unit: "倍"
+    inputs: [current_assets, inventory, current_liabilities]
+    formula: "(current_assets - inventory) / current_liabilities"
+    description: (流动资产 - 存货) / 流动负债。
+  gross_profit:
+    name: 毛利
+    aliases: [毛利, 毛利润, gross_profit]
+    category: financial
+    unit: ""
+    inputs: [revenue, cost]
+    formula: "revenue - cost"
+    description: 营业收入 - 营业成本。
+  net_profit_growth_contribution:
+    name: 收入变动对利润的贡献额
+    aliases: [收入变动贡献, revenue_change_effect]
+    category: financial
+    unit: ""
+    inputs: [revenue_current, revenue_previous, net_margin_rate]
+    formula: "(revenue_current - revenue_previous) * net_margin_rate"
+    description: 收入变动额 × 净利率（net_margin_rate 为小数，如 0.12）。
+  cagr:
+    name: 复合年均增长率
+    aliases: [CAGR, 复合增长率, 年均复合增长率, 复合年均增长率]
+    category: financial
+    unit: "%"
+    inputs: [begin, end, years]
+    formula: "((end / begin) ** (1 / years) - 1) * 100"
+    description: (期末值 / 期初值)^(1/年数) - 1，结果为百分比；begin、end 需同为正数。
+  absolute_change:
+    name: 变动额
+    aliases: [变动额, 增减额, change]
+    category: general
+    unit: ""
+    inputs: [current, previous]
+    formula: "current - previous"
+    description: 本期数值 - 基期数值。
+  percentage_point_change:
+    name: 百分点变动
+    aliases: [百分点, pp, 占比变动]
+    category: general
+    unit: "个百分点"
+    inputs: [current_rate, previous_rate]
+    formula: "(current_rate - previous_rate) * 100"
+    description: 两个比例（以小数传入，如 0.35 与 0.30）之差，换算为百分点。
+  ratio_share:
+    name: 占比
+    aliases: [占比, 比重, share]
+    category: general
+    unit: "%"
+    inputs: [part, total]
+    formula: "part / total * 100"
+    description: 部分 / 整体 × 100%。
+  compound_growth_total:
+    name: 累计增长倍数（含本金）
+    aliases: [增长倍数, growth_multiple]
+    category: general
+    unit: "倍"
+    inputs: [begin, end]
+    formula: "end / begin"
+    description: 期末值 / 期初值。
+
+units:
+  percent: ["%", "％"]
+  currency_cny: ["元", "万元", "亿元", "人民币"]
+  currency_usd: ["美元", "USD"]
+  ratios: ["倍"]

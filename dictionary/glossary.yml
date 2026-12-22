@@ -1,0 +1,396 @@
+# 术语词典（资料库）：供 Agent 引用术语、统一口径与量化计算
+# 字段说明：
+#   id             唯一标识（dictionary_entry 使用）
+#   term           标准名称
+#   aliases        别名 / 英文名 / 其他写法
+#   category       method(方法) | summary(总结规范) | meeting | research | contract | finance | learning | general
+#   definition     简明定义
+#   how_to_use     助手在总结 / 回答中应如何使用该术语（可选）
+#   metric         关联 quantification.yml 中 metrics 的计算口径（可选）
+#   related        相关词条 id（可选）
+version: 1
+
+entries:
+  # ---------------- 总结方法与质量规范 ----------------
+  - id: anchor-citation
+    term: 锚点
+    aliases: [引用锚点, 出处锚点, anchor, 页码锚点]
+    category: method
+    definition: 指向原文位置的定位标记，用于让结论、数字与引语可回查。PDF 写作 [p.12] 或 [p.12 §3.2]，纯文本写作 [§3.2 段4] 或 [段12]，转写稿写作 [00:12:30]。
+    how_to_use: 每条结论、数字、原话尽量附锚点；无锚点的强结论需补锚点或降级标注为“分析”。
+    related: [evidence-card, material-not-mentioned]
+
+  - id: evidence-card
+    term: 证据卡
+    aliases: [提炼卡片, evidence card, 中间卡片]
+    category: method
+    definition: 长文分块提炼（Map 阶段）的中立产出，字段包含 chunk_id、section_path、anchor、gist、claims、data、entities、open_questions；quote 必须逐字摘自原文，不得改写。
+    how_to_use: 超过单遍阈值（默认 12000 估计 token）的文档先生成证据卡，再按场景模板归并（Reduce）。
+    related: [anchor-citation, significance-scoring, single-pass-threshold]
+
+  - id: material-not-mentioned
+    term: 材料未提及
+    aliases: [未提及, 材料未说明, not mentioned]
+    category: method
+    definition: 模板要求的槽位在原文中找不到依据时的固定写法，禁止跨槽位借素材或推测补写。
+    how_to_use: 任何缺失字段统一写“材料未提及”；负责人、时间等不得猜测。
+    related: [anchor-citation]
+
+  - id: single-pass-threshold
+    term: 单遍阈值
+    aliases: [单遍通读阈值, single pass threshold]
+    category: method
+    definition: 当文档估计 token 数不超过阈值且结构清晰时，可直接通读并按模板输出；超过阈值则进入“大纲 → 分块证据卡 → 归并 → 渲染 → 校验”流程。默认 12000 估计 token（见 quantification.yml thresholds.single_pass_tokens）。
+    how_to_use: 用 dictionary_quantify 获取文档的估计 token 与推荐路径。
+    related: [evidence-card, compression-ratio]
+
+  - id: compression-ratio
+    term: 压缩率
+    aliases: [目标压缩率, compression ratio]
+    category: method
+    definition: 最终正文长度与原文长度之比。默认目标区间 8%–15%；用户要求精简时约 5%，要求详细时约 20%。
+    how_to_use: 输出元信息中记录本次采用的压缩率档位。
+    related: [single-pass-threshold]
+
+  - id: significance-scoring
+    term: 显著性与去重
+    aliases: [四维打分, 显著性评分, significance]
+    category: method
+    definition: 对候选要点按四维加权打分排序：目标相关性 0.40、结构/作者强调 0.25、信息密度 0.20、新颖度 0.15；近义要点合并，保留证据更强/锚点更全者。
+    how_to_use: 用于决定“重点”而非面面俱到；保留反方证据与限制条件。
+    related: [evidence-card]
+
+  - id: ocr-risk
+    term: OCR 风险标注
+    aliases: [OCR, 扫描件, 文字识别]
+    category: method
+    definition: 扫描件经文字识别得到的文本可能存在错字或漏字，低置信度区域需在输出中提示“基于 OCR，可能有误”。
+    how_to_use: 若文档标记 ocr_suspected=true，在元信息与受影响结论处注明。
+    related: [anchor-citation]
+
+  - id: clean-history
+    term: 干净历史
+    aliases: [干净对话历史, clean history]
+    category: method
+    definition: 仅包含用户可见文本消息的对话历史（最近 3 轮），剔除思考块、工具调用、工具结果与系统注入块，供路由分类与时效性预取共用。
+    how_to_use: 系统内部概念，不向用户复述。
+    related: [freshness-prefetch]
+
+  - id: freshness-prefetch
+    term: 时效性预取
+    aliases: [预取, 实时信息预取, fresh info]
+    category: method
+    definition: 回复开始前由隔离的检索小模型基于干净历史与当前问题联网检索并摘要，仅本轮通过系统提示词注入，不写入对话历史。
+    how_to_use: 涉及时效信息时优先采用注入块并注明时间点；注入块 status 为 miss/error 时不得把旧知识表述为最新。
+    related: [clean-history]
+
+  # ---------------- 会议 / 访谈 ----------------
+  - id: action-item
+    term: 行动项
+    aliases: [待办, 待办事项, action item, todo]
+    category: meeting
+    definition: 会议或访谈中明确指派给特定人员的后续任务，要素包括事项、负责人、截止时间与依据。
+    how_to_use: 只收录明确指派了事项或时间的条目；负责人/时间缺失写“未明确”。
+    related: [resolution, anchor-citation]
+
+  - id: resolution
+    term: 决议事项
+    aliases: [决议, 决定事项, resolution]
+    category: meeting
+    definition: 会议中已形成明确结论或正式决定的事项，区别于讨论中的提议、备选方案或尚未拍板的意见。
+    how_to_use: 不得把讨论中的提议写成已定决议；每条决议附锚点。
+    related: [action-item, open-issue]
+
+  - id: open-issue
+    term: 分歧与未决问题
+    aliases: [分歧点, 未决问题, open issue, 遗留问题]
+    category: meeting
+    definition: 与会者意见不一致、尚无结论或需后续确认的问题。
+    how_to_use: 与关键讨论并列输出，标明分歧双方立场与锚点。
+    related: [resolution]
+
+  # ---------------- 研究 / 论文 ----------------
+  - id: research-question
+    term: 研究问题
+    aliases: [研究目标, research question, 研究假设]
+    category: research
+    definition: 论文或研报试图回答的核心问题及其假设。
+    how_to_use: 在精读摘要首节写明，区分作者明确陈述与推断。
+    related: [research-method]
+
+  - id: research-method
+    term: 研究方法
+    aliases: [方法论, 实验设计, methodology]
+    category: research
+    definition: 研究采用的设计、数据来源、样本、变量、模型或实验流程。
+    how_to_use: 概括到可复述程度，保留关键参数与口径。
+    related: [sample-size, p-value]
+
+  - id: sample-size
+    term: 样本量
+    aliases: [样本数, sample size, N]
+    category: research
+    definition: 研究纳入的观测、受试者或案例数量，是判断统计效力与外推范围的基础。
+    how_to_use: 记录数值、单位与分组方式；未报告写“材料未提及”。
+    related: [confidence-interval, p-value]
+
+  - id: p-value
+    term: p 值
+    aliases: [p值, p-value, 显著性水平, P值]
+    category: research
+    definition: 在原假设成立时观察到当前或更极端结果的概率。通常以 p < 0.05 作为统计显著的常用阈值，但不等同于效应大小或实际重要性。
+    how_to_use: 报告时同时说明效应量与置信区间，避免把统计显著写成因果成立。
+    related: [confidence-interval, effect-size]
+
+  - id: confidence-interval
+    term: 置信区间
+    aliases: [CI, confidence interval, 置信水平]
+    category: research
+    definition: 以给定置信水平（常见 95%）估计总体参数的区间范围，反映估计的不确定性。
+    how_to_use: 照录原文的区间与置信水平，不改写口径。
+    related: [p-value, sample-size]
+
+  - id: effect-size
+    term: 效应量
+    aliases: [effect size, 效应值]
+    category: research
+    definition: 衡量处理或变量影响大小的指标（如 Cohen's d、相关系数 r、OR、RR、RD）。
+    how_to_use: 与 p 值并列呈现，说明其类型与解释口径。
+    related: [p-value]
+
+  # ---------------- 合同 / 协议 ----------------
+  - id: contract-parties
+    term: 合同主体
+    aliases: [甲方, 乙方, 当事人, parties]
+    category: contract
+    definition: 合同的签约方，包括名称、统一社会信用代码/注册号、住所与联系方式等身份要素。
+    how_to_use: 逐方列示原文名称与角色（甲方/乙方/丙方），不要改写主体名称。
+    related: [contract-term]
+
+  - id: contract-term
+    term: 合同期限
+    aliases: [期限, 有效期, 履行期限, term]
+    category: contract
+    definition: 合同生效、履行与终止的时间约定，包括起止日期、续约与提前终止规则。
+    how_to_use: 摘录原文日期与条件，无法确定的日期写“未明确”。
+    related: [contract-termination, liquidated-damages]
+
+  - id: liquidated-damages
+    term: 违约金
+    aliases: [违约责任, 违约金比例, liquidated damages, penalty]
+    category: contract
+    definition: 一方违约时按合同约定向对方支付的金钱或承担的其他责任，需关注计算基数、比例、上限与触发条件。
+    how_to_use: 摘录比例、基数、上限与触发情形并附锚点，归入“违约与解除”及“风险点”。
+    related: [contract-termination]
+
+  - id: force-majeure
+    term: 不可抗力
+    aliases: [force majeure, 不可抗力条款]
+    category: contract
+    definition: 不能预见、不能避免且不能克服的客观情况；合同通常约定其范围、通知义务与免责后果。
+    how_to_use: 摘录通知时限、证明要求与对合同履行的影响。
+    related: [contract-termination]
+
+  - id: contract-termination
+    term: 合同解除
+    aliases: [解除条件, 终止条款, termination]
+    category: contract
+    definition: 约定或法定条件下提前终止合同权利义务的条款，包括解除事由、通知方式、生效时点与善后安排。
+    how_to_use: 区分约定解除与法定解除，列出触发条件与通知期限。
+    related: [liquidated-damages, dispute-resolution]
+
+  - id: dispute-resolution
+    term: 争议解决
+    aliases: [争议解决方式, 管辖, 仲裁, dispute resolution, arbitration]
+    category: contract
+    definition: 合同约定解决争议的方式（诉讼或仲裁）、管辖法院/仲裁机构、适用法律与语言。
+    how_to_use: 原文照录机构全称、地点与适用法律；未约定写“材料未提及”。
+    related: [contract-termination]
+
+  - id: confidentiality
+    term: 保密义务
+    aliases: [保密条款, 保密协议, confidentiality, NDA]
+    category: contract
+    definition: 对保密信息范围、使用限制、保密期限、例外情形与违约后果的约定。
+    how_to_use: 摘录保密期限与例外情形；区分单向/双向保密。
+    related: [contract-term]
+
+  - id: auto-renewal
+    term: 自动续约
+    aliases: [自动续期, 续约条款, auto-renewal]
+    category: contract
+    definition: 合同期满时在未提出异议的情况下自动延长期限的约定，关注续约周期、通知期限与续约次数上限。
+    how_to_use: 摘录通知提前期与续约后的期限变化，列为风险关注点。
+    related: [contract-term]
+
+  - id: non-compete
+    term: 竞业限制
+    aliases: [竞业禁止, 竞业条款, non-compete]
+    category: contract
+    definition: 约定一方在一定期限与地域内不得从事竞争业务的条款，通常涉及适用人员、期限、地域、范围与补偿。
+    how_to_use: 摘录期限、地域、范围与补偿标准，并提示合理性风险。
+    related: [confidentiality]
+
+  # ---------------- 财务 / 经营 ----------------
+  - id: yoy-growth
+    term: 同比
+    aliases: [同比增长, 同比增速, 同比变动, YoY]
+    category: finance
+    metric: yoy_growth
+    definition: 本期数值与上年同期数值的对比，用于剔除季节性影响。
+    how_to_use: 报告时给出基期数值、变动方向与单位；原文口径为“追溯调整”等时注明。
+    related: [mom-growth, cagr]
+
+  - id: mom-growth
+    term: 环比
+    aliases: [环比增长, 环比增速, 环比变动, MoM]
+    category: finance
+    metric: mom_growth
+    definition: 本期数值与上一期数值的对比，用于观察短期变化。
+    how_to_use: 说明“上一期”是月、季还是年。
+    related: [yoy-growth]
+
+  - id: revenue
+    term: 营业收入
+    aliases: [营收, 收入, operating revenue, revenue]
+    category: finance
+    definition: 企业在日常经营活动中形成的经济利益总流入，按口径可分为主营业务收入与其他业务收入。
+    how_to_use: 保留原文口径（合并/母公司、含税/不含税）与期间。
+    related: [gross-margin, net-margin]
+
+  - id: gross-margin
+    term: 毛利率
+    aliases: [gross margin, gross profit margin]
+    category: finance
+    metric: gross_margin
+    definition: 毛利占营业收入的比重，=(营业收入-营业成本)/营业收入×100%，反映产品初始盈利能力。
+    how_to_use: 用 dictionary_compute(metric="gross_margin", inputs={revenue, cost}) 计算；注意 cost 为营业成本而非期间费用。
+    related: [revenue, net-margin]
+
+  - id: net-margin
+    term: 净利率
+    aliases: [销售净利率, net margin]
+    category: finance
+    metric: net_margin
+    definition: 净利润占营业收入的比重，=净利润/营业收入×100%。
+    how_to_use: 用 dictionary_compute(metric="net_margin", inputs={net_profit, revenue}) 计算。
+    related: [roe, revenue]
+
+  - id: roe
+    term: 净资产收益率
+    aliases: [ROE, 权益净利率, return on equity]
+    category: finance
+    metric: roe
+    definition: 净利润与平均净资产的比率，=净利润/平均净资产×100%，衡量股东投入资本的回报效率。
+    how_to_use: 确认原文采用加权平均还是期末净资产口径。
+    related: [roa, net-margin]
+
+  - id: roa
+    term: 总资产收益率
+    aliases: [ROA, return on assets]
+    category: finance
+    metric: roa
+    definition: 净利润与平均总资产的比率，=净利润/平均总资产×100%。
+    how_to_use: 确认原文资产口径（平均/期末）。
+    related: [roe]
+
+  - id: debt-ratio
+    term: 资产负债率
+    aliases: [负债率, 杠杆率, debt ratio, gearing]
+    category: finance
+    metric: debt_ratio
+    definition: 总负债占总资产的比重，=总负债/总资产×100%，衡量长期偿债能力与财务杠杆。
+    how_to_use: 用 dictionary_compute(metric="debt_ratio", inputs={total_liabilities, total_assets}) 计算。
+    related: [current-ratio, quick-ratio]
+
+  - id: current-ratio
+    term: 流动比率
+    aliases: [current ratio]
+    category: finance
+    metric: current_ratio
+    definition: 流动资产与流动负债的比值，=流动资产/流动负债，衡量短期偿债能力。
+    how_to_use: 关注行业差异；原文未披露写“材料未提及”。
+    related: [quick-ratio, debt-ratio]
+
+  - id: quick-ratio
+    term: 速动比率
+    aliases: [酸性测试比率, quick ratio]
+    category: finance
+    metric: quick_ratio
+    definition: (流动资产-存货)/流动负债，剔除变现能力较弱的存货后衡量短期偿债能力。
+    how_to_use: 原文使用其他剔除项（如预付款项）时以原文口径为准并注明。
+    related: [current-ratio]
+
+  - id: operating-cash-flow
+    term: 经营活动现金流净额
+    aliases: [经营性现金流, 经营现金流, operating cash flow, OCF]
+    category: finance
+    definition: 企业主营业务活动产生的现金流入减流出后的净额，反映盈利的现金含量。
+    how_to_use: 与净利润并列比较，识别“有利润无现金”的异常。
+    related: [free-cash-flow, net-margin]
+
+  - id: free-cash-flow
+    term: 自由现金流
+    aliases: [FCF, free cash flow]
+    category: finance
+    definition: 经营活动现金流净额扣除资本性支出后的余额，可自由用于偿债、分红、回购或再投资。
+    how_to_use: 注明原文计算口径（是否含利息、租赁等）。
+    related: [operating-cash-flow]
+
+  - id: cagr
+    term: 复合年均增长率
+    aliases: [CAGR, 复合增长率, 年均复合增长率]
+    category: finance
+    metric: cagr
+    definition: 把期间总增长折算为年均复合速度，=(期末值/期初值)^(1/年数)-1；适用于跨越多年、波动较大的序列。
+    how_to_use: 用 dictionary_compute(metric="cagr", inputs={begin, end, years}) 计算，结果以百分比表示。
+    related: [yoy-growth]
+
+  - id: accounts-receivable-turnover
+    term: 应收账款周转率
+    aliases: [应收周转率, receivables turnover]
+    category: finance
+    definition: 营业收入与平均应收账款的比值，=营业收入/平均应收账款，反映回款速度。
+    how_to_use: 原文以次数或天数（周转天数=期间天数/周转率）披露时保留原文口径。
+    related: [revenue]
+
+  # ---------------- 学习 / 教学 ----------------
+  - id: knowledge-framework
+    term: 知识框架
+    aliases: [知识结构, 知识地图, knowledge framework]
+    category: learning
+    definition: 学习材料中概念、原理与方法之间的层级结构与依赖关系。
+    how_to_use: 用层级列表或树状结构呈现，标注章节/页码锚点。
+    related: [key-concept, common-mistake]
+
+  - id: key-concept
+    term: 关键概念
+    aliases: [核心概念, 定义, key concept]
+    category: learning
+    definition: 理解学习材料所必需的定义、定理、定律或术语。
+    how_to_use: 给出原文定义（带锚点），再用一句话通俗解释。
+    related: [knowledge-framework, derivation]
+
+  - id: derivation
+    term: 推导步骤
+    aliases: [推导, 证明过程, derivation]
+    category: learning
+    definition: 从已知条件或公理出发，逐步得到结论的逻辑过程。
+    how_to_use: 按步骤编号写出关键中间式，不跳步；跳过的步骤标注“原文省略”。
+    related: [key-concept, common-mistake]
+
+  - id: common-mistake
+    term: 易错点
+    aliases: [易错, 常见错误, 陷阱, pitfall]
+    category: learning
+    definition: 学习者在理解概念或解题时容易混淆、遗漏或误用的地方。
+    how_to_use: 优先取原文明确提示的注意事项；若为总结者的分析推断，需显式标注“分析”。
+    related: [key-concept, review-question]
+
+  - id: review-question
+    term: 复习题
+    aliases: [练习题, 自测题, review question]
+    category: learning
+    definition: 用于检验对学习内容掌握程度的问题，通常覆盖关键概念与易错点。
+    how_to_use: 基于材料内容出题，优先使用原文例题；新编题目标注“自拟题”。
+    related: [common-mistake]

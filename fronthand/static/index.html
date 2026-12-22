@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>知识助手 · HSL Agent</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M9 10h14v2.6H9zm0 4.7h14v2.6H9zm0 4.7h9V22H9z' fill='%23fff'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <!-- Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">知</div>
+        <div class="brand-text">
+          <div class="brand-title">知识助手</div>
+          <div class="brand-sub">AgentScope · Thinking Router</div>
+        </div>
+      </div>
+
+      <button id="new-chat-btn" class="btn btn-primary btn-block" type="button">
+        <span class="btn-icon">＋</span> 新对话
+      </button>
+
+      <div class="sidebar-section-title">会话记录</div>
+      <nav id="session-list" class="session-list" aria-label="会话列表"></nav>
+
+      <div id="health-box" class="health-box" title="后端运行状态">
+        <div class="health-row"><span class="dot dot-muted" id="health-dot"></span><span id="health-text">正在连接…</span></div>
+        <div class="health-models" id="health-models"></div>
+        <div class="health-warn" id="health-warn" hidden></div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <main class="main">
+      <header class="topbar">
+        <button id="menu-btn" class="icon-btn menu-btn" type="button" aria-label="切换侧栏">☰</button>
+        <div class="topbar-title" id="topbar-title">新对话</div>
+        <div class="topbar-right">
+          <span class="pill pill-soft" id="dict-pill" hidden></span>
+          <button id="theme-btn" class="icon-btn" type="button" title="切换浅色/深色主题" aria-label="切换主题">◐</button>
+        </div>
+      </header>
+
+      <section id="messages" class="messages" aria-live="polite">
+        <div id="empty-state" class="empty-state">
+          <div class="empty-logo">知</div>
+          <h1>今天想整理什么材料？</h1>
+          <p class="empty-desc">上传会议记录、论文、合同、财报、讲义或长文，我会按场景模板做结构化总结；也可以直接提问需要最新信息的问题。</p>
+          <div class="examples">
+            <button class="example-card" type="button" data-prompt="请总结这份会议纪要，提炼决议事项和行动项">
+              <span class="example-tag">会议</span>
+              <span>总结这份会议纪要，提炼决议事项和行动项</span>
+            </button>
+            <button class="example-card" type="button" data-prompt="审阅这份合同，列出关键条款、风险点和缺失条款">
+              <span class="example-tag">合同</span>
+              <span>审阅这份合同，列出关键条款、风险点和缺失条款</span>
+            </button>
+            <button class="example-card" type="button" data-prompt="解读这份财报的核心指标变化，说明口径与异常">
+              <span class="example-tag">财报</span>
+              <span>解读这份财报的核心指标变化，说明口径与异常</span>
+            </button>
+            <button class="example-card" type="button" data-prompt="今年新能源车购置税政策有什么最新变化？">
+              <span class="example-tag">时效</span>
+              <span>今年新能源车购置税政策有什么最新变化？</span>
+            </button>
+          </div>
+          <div class="empty-hint">支持 PDF、Word(.docx)、Markdown、TXT、HTML、SRT/VTT 转写稿、CSV、JSON；可拖拽或粘贴文件。</div>
+        </div>
+      </section>
+
+      <footer class="composer-wrap">
+        <div id="drop-overlay" class="drop-overlay" hidden>
+          <div class="drop-inner">松开鼠标上传附件</div>
+        </div>
+        <div class="composer">
+          <div id="attachment-row" class="attachment-row" hidden></div>
+          <div class="composer-input-row">
+            <button id="attach-btn" class="icon-btn" type="button" title="上传附件" aria-label="上传附件">📎</button>
+            <input id="file-input" type="file" multiple hidden />
+            <textarea id="input" rows="1" placeholder="输入问题，或粘贴/拖入附件…（Enter 发送，Shift+Enter 换行）"></textarea>
+            <button id="send-btn" class="send-btn" type="button" title="发送" aria-label="发送">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.993.993 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z" fill="currentColor"/></svg>
+            </button>
+            <button id="stop-btn" class="stop-btn" type="button" title="停止生成" aria-label="停止生成" hidden>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>
+            </button>
+          </div>
+          <div class="composer-foot">
+            <span id="composer-status">模型就绪后可直接提问</span>
+            <span>内容由 AI 生成，请注意核对重要信息</span>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="assertive"></div>
+
+  <script src="/static/markdown.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

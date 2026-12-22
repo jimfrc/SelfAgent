@@ -1,0 +1,19 @@
+services:
+  hsl-agent:
+    build: .
+    container_name: hsl-agent
+    env_file:
+      - .env
+    environment:
+      WEBUI_HOST: 0.0.0.0
+      WEBUI_PORT: 8000
+      AGENT_DICTIONARY_DIR: /app/dictionary
+      AGENT_DATA_DIR: /app/data
+    ports:
+      - "8000:8000"
+    volumes:
+      - agent-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  agent-data:

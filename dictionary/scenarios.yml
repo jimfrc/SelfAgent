@@ -1,0 +1,75 @@
+# 附件结构化总结场景清单（与 agent/skills/attachment-summary/reference/index.md 保持一致）
+# - 用于 dictionary_lookup(category="scenario") 与 dictionary_quantify 的场景推荐
+# - weight 表示选择时的具体度：同等相关时权重高者优先
+version: 1
+
+scenarios:
+  - id: meeting_minutes
+    title: 会议 / 访谈纪要
+    template: reference/scenarios/meeting_minutes.md
+    focus: 结论、决议、分歧、行动项、关键原话
+    weight: 1.0
+    keywords: [会议, 纪要, 访谈, 通话, 转写, 录音, 讨论, 决议, 行动项, 待办, 参会人, 议程, meeting, minutes, interview]
+    intent_verbs: [整理纪要, 要纪要, 列行动项, 提取待办, 总结会议, 梳理结论]
+    doc_kinds: [meeting, transcript, interview]
+
+  - id: research_digest
+    title: 论文 / 研报精读摘要
+    template: reference/scenarios/research_digest.md
+    focus: 研究问题、方法、核心发现、数据证据、局限、启示
+    weight: 1.1
+    keywords: [论文, 研报, 研究报告, 白皮书, 文献, 研究, 实验, 方法, 样本, 假设, 结论, 参考文献, paper, research, abstract, survey]
+    intent_verbs: [读懂, 精读, 提炼要点, 研究方法, 研究发现, 总结论文]
+    doc_kinds: [paper, research, report, whitepaper]
+
+  - id: contract_review
+    title: 合同 / 协议审阅摘要
+    template: reference/scenarios/contract_review.md
+    focus: 主体与期限、金额与支付、权利义务、违约与解除、风险点、缺失条款
+    weight: 1.2
+    keywords: [合同, 协议, 条款, 甲方, 乙方, 违约, 解除, 期限, 签订, 补充协议, 保密协议, 租赁, 采购, 服务协议, 劳动合同, contract, agreement, nda, clause]
+    intent_verbs: [审阅, 审查风险, 摘录条款, 风险条款, 核对条款, 审核合同]
+    doc_kinds: [contract, policy, terms]
+
+  - id: financial_report
+    title: 财报 / 经营数据摘要
+    template: reference/scenarios/financial_report.md
+    focus: 核心指标及同比环比、口径说明、趋势与异常、风险提示
+    weight: 1.2
+    keywords: [财报, 年报, 季报, 半年报, 招股书, 财务, 营收, 营业收入, 净利润, 毛利, 毛利率, 现金流, 资产, 负债, 同比, 环比, 经营分析, 业绩, 10-K, 10-Q, financial, earnings, revenue]
+    intent_verbs: [解读财报, 财务分析, 经营情况, 业绩分析, 指标变化]
+    doc_kinds: [financial, earnings, prospectus]
+
+  - id: learning_notes
+    title: 学习笔记 / 讲义整理
+    template: reference/scenarios/learning_notes.md
+    focus: 知识框架、关键概念、推导步骤、易错点、复习题
+    weight: 1.0
+    keywords: [教材, 讲义, 课程, 教程, 课件, 笔记, 章节, 习题, 练习, 定义, 定理, 公式, 推导, 知识点, lecture, course, tutorial, textbook]
+    intent_verbs: [学习材料, 复习, 整理笔记, 学习笔记, 划重点, 讲解]
+    doc_kinds: [lecture, textbook, tutorial, notes]
+
+  - id: longform_gist
+    title: 长文主旨提炼
+    template: reference/scenarios/longform_gist.md
+    focus: 中心论点、分论点与论据、关键数据、结论与影响
+    weight: 0.9
+    keywords: [新闻, 长文, 书稿, 书摘, 政策文件, 报道, 评论, 社论, 专栏, 报告文学, article, essay, book, policy]
+    intent_verbs: [主旨, 中心思想, 讲了什么, 讲了啥, 核心观点, 提炼主旨]
+    doc_kinds: [article, news, book, policy]
+
+  - id: generic
+    title: 通用结构化总结
+    template: reference/scenarios/generic.md
+    focus: 摘要、要点、关键数据、结论、待确认
+    weight: 0.5
+    keywords: [总结, 概括, 摘要, 提炼, 要点, summary, overview]
+    intent_verbs: [总结一下, 概括, 提炼, 摘要]
+    doc_kinds: [generic]
+
+selection_rules:
+  - 用户明确指定输出形态时，以用户指定为准。
+  - 否则按“附件主导性质 + 用户核心动词”匹配，取最具体的一个主场景。
+  - 多个附件：各自按主场景提炼，再按 cross_document.md 合并；跨文档模板作为修饰项，不替代主场景。
+  - 无法判断或置信度低：用 generic，不追问。
+  - 输出语言跟随用户；精简/详细/列表作为篇幅修饰，不新增模板。

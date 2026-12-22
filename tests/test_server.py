@@ -1,0 +1,201 @@
+# -*- coding: utf-8 -*-
+"""Offline tests for the WebUI backend (Starlette app) using fake models."""
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import httpx
+
+from agent.agent_factory import ModelsBundle, Runtime
+from agent.config import DEFAULT_DICTIONARY_DIR, DEFAULT_SKILLS_DIR, Settings
+from agent.session import SessionManager
+from fronthand.server import create_app
+from tests.fakes import FakeChatModel
+
+
+def _parse_sse(text: str) -> list[dict]:
+    events = []
+    for frame in text.split("\n\n"):
+        for line in frame.splitlines():
+            if line.startswith("data:"):
+                events.append(json.loads(line[5:].strip()))
+    return events
+
+
+class ServerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        settings = Settings(
+            data_dir=Path(self.tmp.name),
+            dictionary_dir=DEFAULT_DICTIONARY_DIR,
+            skills_dir=DEFAULT_SKILLS_DIR,
+        )
+        self.runtime = Runtime(settings)
+        self.classifier = FakeChatModel(
+            "fake-classifier",
+            structured=[
+                {"mode": "simple", "need_search": True, "confidence": 0.9, "reason": "实时"},
+                {"mode": "simple", "need_search": False, "confidence": 0.9, "reason": "普通"},
+            ],
+        )
+        self.prefetch_model = FakeChatModel(
+            "fake-prefetch",
+            replies=[
+                json.dumps(
+                    {"has_fresh_info": True, "summary": "现价 7.12", "query_used": "汇率", "facts": []},
+                    ensure_ascii=False,
+                ),
+            ],
+        )
+        self.fast = FakeChatModel(
+            "fake-fast",
+            replies=[
+                "现在汇率约为 7.12。[p.1]",
+                "你好，我是知识助手。",
+            ],
+        )
+        self.standard = FakeChatModel("fake-standard", replies=["standard reply"])
+        self.strong = FakeChatModel("fake-strong")
+        self.runtime.models = ModelsBundle(
+            fast=self.fast,
+            standard=self.standard,
+            strong=self.strong,
+            classifier=self.classifier,
+            prefetch=self.prefetch_model,
+        )
+        self.app = create_app(self.runtime, SessionManager(self.runtime))
+        self._lifespan = self.app.router.lifespan_context(self.app)
+        await self._lifespan.__aenter__()
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://testserver",
+        )
+
+    async def asyncTearDown(self) -> None:
+        await self.client.aclose()
+        await self._lifespan.__aexit__(None, None, None)
+        self.tmp.cleanup()
+
+    async def test_static_and_health(self) -> None:
+        resp = await self.client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("知识助手", resp.text)
+        resp = await self.client.get("/static/app.js")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("sendMessage", resp.text)
+        resp = await self.client.get("/static/style.css")
+        self.assertEqual(resp.status_code, 200)
+        health = (await self.client.get("/api/health")).json()
+        self.assertTrue(health["configured"])
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(health["models"]["fast"], "fake-fast")
+        self.assertEqual(len(health["dictionary"]["scenarios"]), 7)
+        self.assertGreater(health["dictionary"]["terms"], 30)
+
+    async def test_session_lifecycle_upload_and_chat(self) -> None:
+        created = await self.client.post("/api/sessions")
+        self.assertEqual(created.status_code, 201)
+        sid = created.json()["session"]["id"]
+
+        listing = (await self.client.get("/api/sessions")).json()
+        self.assertTrue(any(s["id"] == sid for s in listing["sessions"]))
+
+        upload = await self.client.post(
+            f"/api/sessions/{sid}/upload",
+            files={
+                "files": (
+                    "minutes.md",
+                    "# 项目周会纪要\n\n## 一、项目进度\n\n后端接口完成 80%。\n".encode("utf-8"),
+                    "text/markdown",
+                ),
+            },
+        )
+        self.assertEqual(upload.status_code, 200)
+        payload = upload.json()
+        self.assertEqual(payload["errors"], [])
+        self.assertEqual(len(payload["attachments"]), 1)
+        doc_id = payload["attachments"][0]["doc_id"]
+
+        bad_upload = await self.client.post(
+            f"/api/sessions/{sid}/upload",
+            files={"files": ("evil.exe", b"MZ...", "application/octet-stream")},
+        )
+        self.assertEqual(bad_upload.status_code, 200)
+        self.assertEqual(len(bad_upload.json()["errors"]), 1)
+        self.assertEqual(bad_upload.json()["attachments"], [])
+
+        resp = await self.client.post(
+            f"/api/sessions/{sid}/chat",
+            json={"text": "现在汇率多少？", "attachments": [doc_id]},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/event-stream", resp.headers["content-type"])
+        events = _parse_sse(resp.text)
+        types = [e["type"] for e in events]
+        self.assertIn("start", types)
+        self.assertIn("text_delta", types)
+        self.assertIn("end", types)
+        self.assertEqual(types[-1], "done")
+        start = [e for e in events if e["type"] == "start"][0]
+        self.assertEqual(start["route"]["mode"], "simple")
+        self.assertTrue(start["route"]["need_search"])
+        self.assertEqual(start["prefetch"]["status"], "ok")
+        answer = "".join(e.get("delta", "") for e in events if e["type"] == "text_delta")
+        self.assertIn("7.12", answer)
+        # Prefetch was triggered once through DashScope-compatible extra_body.
+        self.assertEqual(self.prefetch_model.calls[0]["kwargs"].get("extra_body"), {"enable_search": True})
+
+        detail = (await self.client.get(f"/api/sessions/{sid}")).json()["session"]
+        self.assertEqual(len(detail["transcript"]), 2)
+        self.assertEqual(detail["transcript"][0]["role"], "user")
+        self.assertEqual(detail["transcript"][0]["attachments"][0]["doc_id"], doc_id)
+        assistant = detail["transcript"][1]
+        self.assertEqual(assistant["route"]["mode"], "simple")
+        self.assertEqual(assistant["finished_reason"], "completed")
+        self.assertTrue(any(i["kind"] == "text" and "7.12" in i["text"] for i in assistant["items"]))
+        self.assertEqual(detail["title"], "现在汇率多少？")
+
+        # Second turn: no prefetch, normal simple answer.
+        resp2 = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "你好", "attachments": []})
+        events2 = _parse_sse(resp2.text)
+        start2 = [e for e in events2 if e["type"] == "start"][0]
+        self.assertEqual(start2["prefetch"]["status"], "disabled")
+        self.assertEqual(len(self.prefetch_model.calls), 1)
+        detail2 = (await self.client.get(f"/api/sessions/{sid}")).json()["session"]
+        self.assertEqual(len(detail2["transcript"]), 4)
+
+        deleted = await self.client.delete(f"/api/sessions/{sid}")
+        self.assertEqual(deleted.status_code, 200)
+        missing = await self.client.get(f"/api/sessions/{sid}")
+        self.assertEqual(missing.status_code, 404)
+
+    async def test_chat_validation_errors(self) -> None:
+        sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
+        resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "  ", "attachments": []})
+        self.assertEqual(resp.status_code, 400)
+        resp = await self.client.post("/api/sessions/s_missing/chat", json={"text": "hi"})
+        self.assertEqual(resp.status_code, 404)
+        resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "总结", "attachments": ["d_nope"]})
+        events = _parse_sse(resp.text)
+        self.assertEqual(events[0]["type"], "error")
+        self.assertIn("找不到附件", events[0]["message"])
+        self.assertEqual(events[-1]["type"], "done")
+
+    async def test_not_configured_health_and_chat(self) -> None:
+        self.runtime.models = None
+        self.runtime._model_error = "未配置模型密钥：请在项目根目录 .env 文件中设置 DASHSCOPE_API_KEY=你的密钥"
+        health = (await self.client.get("/api/health")).json()
+        self.assertFalse(health["configured"])
+        self.assertIn("DASHSCOPE_API_KEY", health["model_error"])
+        sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
+        resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "你好"})
+        events = _parse_sse(resp.text)
+        self.assertEqual(events[0]["type"], "error")
+        self.assertIn("DASHSCOPE_API_KEY", events[0]["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()
