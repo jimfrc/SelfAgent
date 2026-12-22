@@ -62,21 +62,15 @@ def _atomic_write_json(path: Path, data: Any) -> None:
 def _friendly_error(
     raw_message: str,
     error_type: str,
-    provider: str,
 ) -> tuple[str, str]:
-    """Turn a provider exception into an actionable Chinese message.
+    """Turn a chat-model exception into an actionable Chinese message.
 
     Returns ``(type, message)``. The original error text is appended (bounded)
     so debugging stays possible without digging into server logs.
     """
     raw = (raw_message or "").strip()
     lowered = raw.lower()
-    env_name = (
-        "DASHSCOPE_API_KEY" if provider == "dashscope" else "DEEPSEEK_API_KEY"
-    )
-    other_env = (
-        "DEEPSEEK_API_KEY" if provider == "dashscope" else "DASHSCOPE_API_KEY"
-    )
+    env_name = "DEEPSEEK_API_KEY"
     detail = raw[:240]
     hint: str | None = None
     mapped_type = error_type or "error"
@@ -89,10 +83,8 @@ def _friendly_error(
     ):
         mapped_type = "authentication"
         hint = (
-            f"模型鉴权失败（401）：当前 AGENT_PROVIDER={provider}，"
-            f"请检查 .env 中的 {env_name} 是否填写正确、未过期；"
-            f"如果你填入的是另一家供应商的密钥，请把 AGENT_PROVIDER 改为对应供应商"
-            f"（例如 DeepSeek 密钥需设 AGENT_PROVIDER=deepseek 并使用 {other_env}）。"
+            f"模型鉴权失败（401）：请检查 .env 中的 {env_name} 是否填写正确、未过期"
+            "（聊天模型统一使用 DeepSeek API）。"
         )
     elif error_type == "permission" or "403" in raw:
         mapped_type = "permission"
@@ -106,7 +98,7 @@ def _friendly_error(
         hint = "模型服务限流（429）：请求过于频繁或额度不足，请稍后重试。"
     elif "insufficient balance" in lowered or "余额不足" in raw:
         mapped_type = "rate_limit"
-        hint = f"模型账户余额不足：请为当前供应商（{provider}）充值或更换 {env_name}。"
+        hint = f"模型账户余额不足：请为 DeepSeek 账户充值或更换 {env_name}。"
     elif (
         "model_not_found" in lowered
         or "model not found" in lowered
@@ -116,7 +108,7 @@ def _friendly_error(
     ):
         mapped_type = "invalid_request"
         hint = (
-            f"模型名称不可用：请确认当前密钥（{provider}）有权访问所配置的模型，"
+            "模型名称不可用：请确认 DeepSeek 密钥有权访问所配置的模型，"
             "可通过 AGENT_FAST_MODEL / AGENT_STANDARD_MODEL / AGENT_STRONG_MODEL "
             "/ AGENT_CLASSIFIER_MODEL 调整。"
         )
@@ -439,7 +431,6 @@ class ChatSession:
                             mapped_type, mapped_message = _friendly_error(
                                 event.error.message,
                                 raw_type,
-                                self.runtime.settings.provider,
                             )
                             assistant["error"] = {
                                 "type": mapped_type,
@@ -487,7 +478,6 @@ class ChatSession:
                 mapped_type, mapped_message = _friendly_error(
                     str(exc),
                     type(exc).__name__,
-                    self.runtime.settings.provider,
                 )
                 if assistant["finished_reason"] is None:
                     assistant["finished_reason"] = "error"

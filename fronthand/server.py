@@ -343,7 +343,7 @@ def main() -> None:
     if not settings.configured:
         print(
             "⚠ 未检测到 API Key：请在项目根目录 .env 中配置 "
-            "DASHSCOPE_API_KEY=... 后重启（界面仍可打开，但对话会提示未配置）。",
+            "DEEPSEEK_API_KEY=... 后重启（界面仍可打开，但对话会提示未配置）。",
         )
     print("=" * 64)
     uvicorn.run(

@@ -39,11 +39,13 @@ class MaterialIndex:
         *,
         chunk_chars: int = DEFAULT_CHUNK_CHARS,
         refresh_interval: float = 5.0,
+        decision_scorer: Any = None,
     ) -> None:
         self.materials_dir = Path(materials_dir)
         self.db_path = Path(db_path)
         self.chunk_chars = chunk_chars
         self.refresh_interval = max(0.0, refresh_interval)
+        self.decision_scorer = decision_scorer
         self._lock = threading.RLock()
         self._last_scan = 0.0
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,6 +268,11 @@ class MaterialIndex:
         if not expression:
             return []
         limit = max(1, int(top_k))
+        # When a decision scorer is enabled, fetch extra BM25 candidates and
+        # let it rerank them (decision-model allows up to 16 questions/request).
+        candidate_limit = (
+            min(16, max(limit, limit * 2)) if self.decision_scorer is not None else limit
+        )
         with self._lock, self._connection() as db:
             try:
                 if self._native:
@@ -281,7 +288,7 @@ class MaterialIndex:
                         " FROM chunk_fts JOIN chunks AS c ON c.id = chunk_fts.rowid"
                         " WHERE chunk_fts MATCH ?"
                         " ORDER BY score, c.id LIMIT ?",
-                        (stats, expression, limit),
+                        (stats, expression, candidate_limit),
                     ).fetchall()
                 else:
                     rows = db.execute(
@@ -290,12 +297,12 @@ class MaterialIndex:
                         " FROM chunk_fts JOIN chunks AS c ON c.id = chunk_fts.rowid"
                         " WHERE chunk_fts MATCH ?"
                         " ORDER BY score, c.id LIMIT ?",
-                        (expression, limit),
+                        (expression, candidate_limit),
                     ).fetchall()
             except sqlite3.Error as exc:
                 LOG.warning("Material FTS5 search failed: %s", exc)
                 return []
-            return [
+            results = [
                 {
                     "path": row["path"],
                     "line": int(row["line"]),
@@ -305,6 +312,26 @@ class MaterialIndex:
                 }
                 for row in rows
             ]
+        if self.decision_scorer is not None and results:
+            try:
+                scores = self.decision_scorer.score_evidence(query, results)
+                if len(scores) != len(results):
+                    raise ValueError(
+                        f"决策模型返回 {len(scores)} 个分数，期望 {len(results)} 个",
+                    )
+                for hit, score in zip(results, scores):
+                    hit["decision_score"] = float(score)
+                results.sort(
+                    key=lambda hit: (
+                        -hit.get("decision_score", 0.0),
+                        -hit["relevance"],
+                        hit["path"],
+                        hit["line"],
+                    ),
+                )
+            except Exception as exc:  # fall back to BM25 ranking
+                LOG.warning("决策模型重排失败，回退 BM25: %s", exc)
+        return results[:limit]
 
     # ------------------------------------------------------------------
     # Introspection

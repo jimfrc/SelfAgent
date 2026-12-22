@@ -26,6 +26,7 @@ from .config import (
 )
 from .dictionary import Dictionary
 from .history import HistoryBudget
+from .kb.decision_scorer import build_decision_scorer
 from .middleware.prefetch import FreshnessPrefetchMiddleware
 from .middleware.router import ThinkingRouterMiddleware
 from .prefetch.search_client import FreshnessPrefetcher
@@ -52,40 +53,6 @@ class ModelsBundle:
 # ----------------------------------------------------------------------
 # Model construction
 # ----------------------------------------------------------------------
-def _dashscope_model(
-    settings: Settings,
-    model_name: str,
-    *,
-    stream: bool = True,
-    thinking_enable: bool | None = None,
-    thinking_budget: int | None = None,
-    temperature: float | None = None,
-    max_tokens: int | None = None,
-    max_retries: int = 2,
-) -> ChatModelBase:
-    from agentscope.credential import DashScopeCredential
-    from agentscope.model import DashScopeChatModel
-
-    credential = DashScopeCredential(
-        api_key=settings.dashscope_api_key,
-        base_url=settings.dashscope_base_url,
-    )
-    parameters = DashScopeChatModel.Parameters(
-        thinking_enable=thinking_enable,
-        thinking_budget=thinking_budget,
-        temperature=temperature,
-        max_tokens=max_tokens,
-    )
-    return DashScopeChatModel(
-        credential=credential,
-        model=model_name,
-        parameters=parameters,
-        stream=stream,
-        max_retries=max_retries,
-        context_size=131072,
-    )
-
-
 def _deepseek_model(
     settings: Settings,
     model_name: str,
@@ -125,32 +92,14 @@ def build_models(settings: Settings) -> ModelsBundle:
     if not settings.configured:
         raise AgentNotConfiguredError(_missing_key_message(settings))
 
-    if settings.provider == "dashscope":
-        model = _dashscope_model
-        extra_fast: dict[str, Any] = {"thinking_enable": False}
-        extra_standard: dict[str, Any] = {"thinking_enable": None}
-        extra_strong: dict[str, Any] = {
-            "thinking_enable": True,
-            "thinking_budget": 8192,
-        }
-        prefetch: ChatModelBase | None = None
-        if settings.prefetch_enabled:
-            prefetch = model(
-                settings,
-                settings.prefetch_model,
-                stream=False,
-                thinking_enable=False,
-                temperature=0.1,
-                max_tokens=1200,
-                max_retries=0,
-            )
-    else:  # deepseek: no DashScope-style enable_search prefetch
-        model = _deepseek_model
-        # tier -> thinking: fast off, standard provider default, strong on/high
-        extra_fast = {"thinking_enable": False}
-        extra_standard = {"thinking_enable": None}
-        extra_strong = {"thinking_enable": True, "reasoning_effort": "high"}
-        prefetch = None
+    # Chat LLM is always DeepSeek; DashScope is reserved for the decision
+    # model, so there is no DashScope-style enable_search prefetch.
+    model = _deepseek_model
+    # tier -> thinking: fast off, standard provider default, strong on/high
+    extra_fast: dict[str, Any] = {"thinking_enable": False}
+    extra_standard: dict[str, Any] = {"thinking_enable": None}
+    extra_strong: dict[str, Any] = {"thinking_enable": True, "reasoning_effort": "high"}
+    prefetch: ChatModelBase | None = None
 
     return ModelsBundle(
         fast=model(
@@ -188,14 +137,9 @@ def build_models(settings: Settings) -> ModelsBundle:
 
 
 def _missing_key_message(settings: Settings) -> str:
-    env_name = (
-        "DASHSCOPE_API_KEY"
-        if settings.provider == "dashscope"
-        else "DEEPSEEK_API_KEY"
-    )
     return (
-        f"未配置模型密钥：请在项目根目录 .env 文件中设置 {env_name}=你的密钥"
-        f"（或在环境变量中设置后重启）。当前 provider={settings.provider}。"
+        "未配置模型密钥：请在项目根目录 .env 文件中设置 DEEPSEEK_API_KEY=你的密钥"
+        "（或在环境变量中设置后重启）。"
     )
 
 
@@ -208,9 +152,11 @@ class Runtime:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or Settings.from_env()
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        self.decision_scorer = build_decision_scorer(self.settings)
         self.dictionary = Dictionary(
             self.settings.dictionary_dir,
             index_path=self.settings.data_dir / "kb" / "dictionary_materials.sqlite",
+            decision_scorer=self.decision_scorer,
         )
         self.store = WorkspaceStore(
             self.settings.workspace_dir,
@@ -380,8 +326,8 @@ class Runtime:
             )
         # The prefetch middleware is always registered (outer layer) so the
         # order contract stays fixed; with ``prefetcher=None`` it behaves as
-        # disabled (no injection, logs a warning once). This is the case for
-        # providers without server-side search (e.g. deepseek).
+        # disabled (no injection, logs a warning once), since the DeepSeek chat
+        # API has no server-side search.
         prefetch = FreshnessPrefetchMiddleware(
             prefetcher,
             router_key=ROUTER_KEY,

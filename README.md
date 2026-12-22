@@ -52,16 +52,15 @@ HSL-Agent/
 
 环境：项目自带虚拟环境 `.venv`（Python 3.15，已安装 `agentscope==2.0.13`、`starlette`、`uvicorn`、`pypdf`、`PyYAML` 等）。
 
-1. 配置模型密钥（二选一）：
+1. 配置模型密钥（聊天 LLM 只使用 DeepSeek；百炼仅用于资料库决策模型）：
 
 ```bash
 cp .env.example .env
-# 方式 A（DeepSeek，推荐按你的需求使用）:
-#   AGENT_PROVIDER=deepseek
+# DeepSeek 聊天模型（三档 + 路由分类）:
 #   DEEPSEEK_API_KEY=sk-xxxx
-# 方式 B（阿里云百炼 DashScope）:
-#   AGENT_PROVIDER=dashscope
+# 阿里云百炼决策模型（可选，仅用于资料库材料重排）:
 #   DASHSCOPE_API_KEY=sk-xxxx
+#   DASHSCOPE_WORKSPACE_ID=llm-xxxx
 ```
 
 2. 启动 WebUI：
@@ -86,7 +85,7 @@ cp .env.example .env
 
 ## 使用 DeepSeek API
 
-支持。设置 `AGENT_PROVIDER=deepseek` 与 `DEEPSEEK_API_KEY=sk-...` 即可，所有主对话、路由分类都走 DeepSeek 官方 API（OpenAI 兼容端点，`DEEPSEEK_BASE_URL` 可改指向代理/网关）。默认模型按 `agentscope==2.0.13` 的模型卡选取当前在售型号：
+聊天 LLM 统一使用 DeepSeek：设置 `DEEPSEEK_API_KEY=sk-...` 即可，所有主对话、路由分类都走 DeepSeek 官方 API（OpenAI 兼容端点，`DEEPSEEK_BASE_URL` 可改指向代理/网关）。阿里云百炼（DashScope）不参与聊天 LLM，只用于资料库决策模型重排（`DASHSCOPE_API_KEY` + `DASHSCOPE_WORKSPACE_ID`）。默认模型按 `agentscope==2.0.13` 的模型卡选取当前在售型号：
 
 | 档位 | 默认模型 | thinking 设置 |
 | --- | --- | --- |
@@ -103,25 +102,29 @@ cp .env.example .env
 - `FreshnessPrefetchMiddleware` 仍按顺序注册（保持顺序契约），但 `prefetcher=None` 视为禁用：**不注入 `<fresh_info>`**，日志告警一次；
 - 路由仍会判定 `need_search`，界面徽章显示「需要联网」+「预取不可用」，模型只基于已有知识回答时效问题（系统提示词要求其说明无法确认最新信息、提示用户核实）；
 - 指标知识、附件总结 Skill、资料库引用/量化、轻量路由等其余能力不受影响（分类用结构化输出 = DeepSeek function calling，AgentScope 内置 `auto` / 关闭思考等降级策略）；
-- 如果以后需要联网预取，可把 `AGENT_PROVIDER` 切回 `dashscope`，或自行接入外部搜索工具替代预取。
+- 如果以后需要联网预取，可自行接入外部搜索工具替代预取（不会切回百炼聊天 LLM）。
 
 ## 配置项（`.env` / 环境变量）
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `AGENT_PROVIDER` | `dashscope` | `deepseek` 或 `dashscope`（不填时默认 dashscope；使用 DeepSeek 请设为 `deepseek`） |
-| `DASHSCOPE_API_KEY` / `DEEPSEEK_API_KEY` | 空 | 模型密钥；未配置时界面可打开，对话返回明确提示 |
-| `DASHSCOPE_BASE_URL` | DashScope 兼容端点 | 可指向代理/网关 |
+| `DEEPSEEK_API_KEY` | 空 | DeepSeek 聊天模型密钥；未配置时界面可打开，对话返回明确提示 |
+| `DASHSCOPE_API_KEY` | 空 | 阿里云百炼密钥，仅用于资料库决策模型，不用于聊天 LLM |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API 地址，可指向代理/网关 |
-| `AGENT_FAST_MODEL` | dashscope: `qwen-flash`；deepseek: `deepseek-flash` | simple 档（关闭 thinking） |
-| `AGENT_STANDARD_MODEL` | dashscope: `qwen-plus`；deepseek: `deepseek-flash` | medium 档（默认档） |
-| `AGENT_STRONG_MODEL` | dashscope: `qwen3.8-max`；deepseek: `deepseek-v4-pro` | complex 档（开启 thinking；dashscope 预算 8192，deepseek `reasoning_effort=high`） |
-| `AGENT_CLASSIFIER_MODEL` | dashscope: `qwen-flash`；deepseek: `deepseek-flash` | 路由分类小模型（`stream=False`、关闭 thinking、超时 2.5s） |
-| `AGENT_PREFETCH_MODEL` | dashscope: `qwen-flash`；deepseek: 空 | 预取小模型（`stream=False`、`extra_body={"enable_search": true}`）；仅 dashscope 生效 |
-| `AGENT_PREFETCH_ENABLED` | `true` | 是否启用时效性预取中间件（deepseek 下始终不可用） |
-| `AGENT_ROUTER_TIMEOUT` | dashscope: `2.5` 秒；deepseek: `6` 秒 | 路由分类超时；超时后走启发式兜底（仍会切到 medium 档） |
+| `AGENT_FAST_MODEL` | `deepseek-flash` | simple 档（关闭 thinking） |
+| `AGENT_STANDARD_MODEL` | `deepseek-flash` | medium 档（默认档） |
+| `AGENT_STRONG_MODEL` | `deepseek-v4-pro` | complex 档（开启 thinking + `reasoning_effort=high`） |
+| `AGENT_CLASSIFIER_MODEL` | `deepseek-flash` | 路由分类小模型（`stream=False`、关闭 thinking） |
+| `AGENT_PREFETCH_ENABLED` | `true` | 是否启用时效性预取中间件（DeepSeek 下始终不可用） |
+| `AGENT_ROUTER_TIMEOUT` | `6` 秒 | 路由分类超时；超时后走启发式兜底（仍会切到 medium 档） |
 | `AGENT_DICTIONARY_DIR` | `./dictionary` | 资料库目录 |
-| `AGENT_DATA_DIR` | `./data` | 会话与工作区数据（`data/sessions`、`data/workspace`） |
+| `DASHSCOPE_WORKSPACE_ID` | 空 | 百炼业务空间 ID；与 `DASHSCOPE_API_KEY` 一起配置后启用资料库决策模型重排 |
+| `DASHSCOPE_DECISION_REGION` | `cn-beijing` | 决策模型地域（`cn-beijing`/`ap-southeast-1`/`us-east-1`/`eu-central-1`/`ap-northeast-1`/`cn-hongkong`） |
+| `DASHSCOPE_DECISION_MODEL` | `decision-model` | 百炼决策模型名 |
+| `DASHSCOPE_DECISION_ENDPOINT` | 空 | 可选，直接指定完整 `.../compatible-mode/v1/systemone` 端点（覆盖 workspace/region 拼接） |
+| `AGENT_DECISION_ENABLED` | `true` | 是否启用决策模型重排；未配置密钥/空间时自动回退 BM25 |
+| `AGENT_DECISION_TIMEOUT` | `8.0` | 决策模型请求超时（秒）；超时/失败时回退 BM25 |
+| `AGENT_DATA_DIR` | `./data` | 会话、工作区与 `data/kb` 索引数据 |
 | `AGENT_TIMEZONE` | `Asia/Shanghai` | 注入模型的时间时区、路由/预取提示词中的时区 |
 | `WEBUI_HOST` / `WEBUI_PORT` | `127.0.0.1` / `8000` | WebUI 监听地址 |
 | `WEBUI_MAX_UPLOAD_MB` | `25` | 单附件大小上限 |
@@ -136,7 +139,7 @@ cp .env.example .env
 | `quantification.yml` | 单遍阈值 12000 token、切块 1200–2000 token、压缩率 8%–15%、路由/预取预算、四维打分权重；16 个可计算指标（同比、环比、毛利率、净利率、ROE、ROA、资产负债率、流动比率、速动比率、CAGR、占比等） |
 | `scenarios.yml` | 7 个总结场景（`meeting_minutes`、`research_digest`、`contract_review`、`financial_report`、`learning_notes`、`longform_gist`、`generic`）的模板路径、重点、关键词与权重 |
 | `lexicons.yml` | 时效词、显式联网/禁网短语、省略/重做触发词、附件深度分析意图词 |
-| `materials/` | 用户可放置的参考材料（`.md`/`.txt`），`dictionary_lookup` 会检索并返回文件名与行号 |
+| `materials/` | 用户可放置的参考材料（`.md`/`.markdown`/`.txt`，支持子目录）；由本地 SQLite FTS5 + BM25 + jieba 分词增量索引，配置百炼决策模型后对其候选片段做相关性重排，返回相对路径与行号 |
 
 Agent 侧资料库工具：
 

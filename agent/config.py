@@ -16,7 +16,7 @@ DEFAULT_DICTIONARY_DIR = PROJECT_ROOT / "dictionary"
 DEFAULT_SKILLS_DIR = PROJECT_ROOT / "agent" / "skills"
 DEFAULT_DATA_DIR = PROJECT_ROOT / "data"
 
-Provider = Literal["dashscope", "deepseek"]
+Provider = Literal["deepseek"]
 
 
 class AgentNotConfiguredError(RuntimeError):
@@ -85,20 +85,12 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-_DASHSCOPE_DEFAULTS = {
-    "fast": "qwen-flash",
-    "standard": "qwen-plus",
-    "strong": "qwen3.8-max",
-    "classifier": "qwen-flash",
-    "prefetch": "qwen-flash",
-}
-
 # Active DeepSeek models per agentscope 2.0.13 model cards and the
 # ``/models`` endpoint of the official API (``deepseek-chat`` /
 # ``deepseek-reasoner`` are sunset; ``deepseek-flash`` and
 # ``deepseek-v4-pro`` are the models currently exposed to API keys).
-# DeepSeek's API has no DashScope-style ``enable_search`` option, so no
-# default prefetch model is configured for this provider.
+# DashScope is only used for the knowledge-base decision model, never as a
+# chat LLM; DeepSeek has no server-side search, so prefetch stays disabled.
 _DEEPSEEK_DEFAULTS = {
     "fast": "deepseek-flash",
     "standard": "deepseek-flash",
@@ -112,20 +104,26 @@ _DEEPSEEK_DEFAULTS = {
 class Settings:
     """Runtime settings for the knowledge assistant."""
 
-    provider: Provider = "dashscope"
+    provider: Provider = "deepseek"
 
     # Credentials
     dashscope_api_key: str = ""
-    dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
 
-    # Model tiers
-    fast_model: str = "qwen-flash"
-    standard_model: str = "qwen-plus"
-    strong_model: str = "qwen3.8-max"
-    classifier_model: str = "qwen-flash"
-    prefetch_model: str = "qwen-flash"
+    # Alibaba Bailian decision model (knowledge-base material reranking)
+    decision_enabled: bool = True
+    dashscope_workspace_id: str = ""
+    decision_region: str = "cn-beijing"
+    decision_model: str = "decision-model"
+    decision_endpoint: str = ""
+    decision_timeout: float = 8.0
+
+    # Model tiers (DeepSeek only; DashScope is reserved for the decision model)
+    fast_model: str = "deepseek-flash"
+    standard_model: str = "deepseek-flash"
+    strong_model: str = "deepseek-v4-pro"
+    classifier_model: str = "deepseek-flash"
 
     # Router / prefetch knobs (overridden by dictionary/quantification.yml
     # when the dictionary is loaded)
@@ -160,8 +158,6 @@ class Settings:
 
     @property
     def api_key(self) -> str:
-        if self.provider == "dashscope":
-            return self.dashscope_api_key
         return self.deepseek_api_key
 
     @property
@@ -181,13 +177,7 @@ class Settings:
         """Build settings from environment variables (loading ``.env``)."""
         load_dotenv(env_file)
 
-        provider = _env_str("AGENT_PROVIDER", "dashscope").lower()
-        if provider not in ("dashscope", "deepseek"):
-            provider = "dashscope"
-
-        defaults = (
-            _DASHSCOPE_DEFAULTS if provider == "dashscope" else _DEEPSEEK_DEFAULTS
-        )
+        defaults = _DEEPSEEK_DEFAULTS
 
         def data_path(name: str, default: Path) -> Path:
             raw = os.environ.get(name)
@@ -199,17 +189,19 @@ class Settings:
             return default
 
         return cls(
-            provider=provider,  # type: ignore[arg-type]
+            provider="deepseek",
             dashscope_api_key=_env_str("DASHSCOPE_API_KEY", ""),
-            dashscope_base_url=_env_str(
-                "DASHSCOPE_BASE_URL",
-                "https://dashscope.aliyuncs.com/compatible-mode/v1",
-            ),
             deepseek_api_key=_env_str("DEEPSEEK_API_KEY", ""),
             deepseek_base_url=_env_str(
                 "DEEPSEEK_BASE_URL",
                 "https://api.deepseek.com",
             ),
+            decision_enabled=_env_bool("AGENT_DECISION_ENABLED", True),
+            dashscope_workspace_id=_env_str("DASHSCOPE_WORKSPACE_ID", ""),
+            decision_region=_env_str("DASHSCOPE_DECISION_REGION", "cn-beijing"),
+            decision_model=_env_str("DASHSCOPE_DECISION_MODEL", "decision-model"),
+            decision_endpoint=_env_str("DASHSCOPE_DECISION_ENDPOINT", ""),
+            decision_timeout=_env_float("AGENT_DECISION_TIMEOUT", 8.0),
             fast_model=_env_str("AGENT_FAST_MODEL", defaults["fast"]),
             standard_model=_env_str(
                 "AGENT_STANDARD_MODEL",
@@ -220,16 +212,9 @@ class Settings:
                 "AGENT_CLASSIFIER_MODEL",
                 defaults["classifier"],
             ),
-            prefetch_model=_env_str(
-                "AGENT_PREFETCH_MODEL",
-                defaults["prefetch"],
-            ),
             # DeepSeek classifier calls regularly take 1–4 s; give the router more
             # headroom there so it does not fall back to heuristics.
-            router_timeout=_env_float(
-                "AGENT_ROUTER_TIMEOUT",
-                6.0 if provider == "deepseek" else 2.5,
-            ),
+            router_timeout=_env_float("AGENT_ROUTER_TIMEOUT", 6.0),
             router_default_mode=_env_str("AGENT_ROUTER_DEFAULT_MODE", "medium"),
             prefetch_enabled=_env_bool("AGENT_PREFETCH_ENABLED", True),
             prefetch_timeout=_env_float("AGENT_PREFETCH_TIMEOUT", 8.0),
@@ -259,12 +244,20 @@ class Settings:
                 "standard": self.standard_model,
                 "strong": self.strong_model,
                 "classifier": self.classifier_model,
-                "prefetch": (
-                    (self.prefetch_model or None)
-                    if self.prefetch_enabled
-                    else None
-                ),
+                "prefetch": None,
             },
             "prefetch_enabled": self.prefetch_enabled,
+            "decision_model": {
+                "enabled": bool(
+                    self.decision_enabled
+                    and self.dashscope_api_key
+                    and (self.dashscope_workspace_id or self.decision_endpoint)
+                ),
+                "model": self.decision_model,
+                "region": self.decision_region,
+                "workspace_configured": bool(
+                    self.dashscope_workspace_id or self.decision_endpoint
+                ),
+            },
             "timezone": self.timezone,
         }

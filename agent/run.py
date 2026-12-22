@@ -31,7 +31,7 @@ def _print_banner(runtime: Runtime) -> None:
         )
         print(
             f"路由分类: {s.classifier_model} | 时效预取: "
-            f"{s.prefetch_model if runtime.models.prefetch else '未启用'}",
+            f"{'已启用' if runtime.models.prefetch else '未启用'}",
         )
     elif runtime.model_error:
         print(f"⚠ {runtime.model_error}")
@@ -189,12 +189,9 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="要附加的文件路径（可重复）",
     )
-    parser.add_argument("--provider", help="覆盖 provider: dashscope / deepseek")
     args = parser.parse_args(argv)
 
     settings = Settings.from_env()
-    if args.provider:
-        settings.provider = args.provider.strip().lower()  # type: ignore[assignment]
     runtime = Runtime(settings)
 
     if args.once:

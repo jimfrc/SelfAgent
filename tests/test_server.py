@@ -186,15 +186,15 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_not_configured_health_and_chat(self) -> None:
         self.runtime.models = None
-        self.runtime._model_error = "未配置模型密钥：请在项目根目录 .env 文件中设置 DASHSCOPE_API_KEY=你的密钥"
+        self.runtime._model_error = "未配置模型密钥：请在项目根目录 .env 文件中设置 DEEPSEEK_API_KEY=你的密钥"
         health = (await self.client.get("/api/health")).json()
         self.assertFalse(health["configured"])
-        self.assertIn("DASHSCOPE_API_KEY", health["model_error"])
+        self.assertIn("DEEPSEEK_API_KEY", health["model_error"])
         sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
         resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "你好"})
         events = _parse_sse(resp.text)
         self.assertEqual(events[0]["type"], "error")
-        self.assertIn("DASHSCOPE_API_KEY", events[0]["message"])
+        self.assertIn("DEEPSEEK_API_KEY", events[0]["message"])
 
 
 if __name__ == "__main__":

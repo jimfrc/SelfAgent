@@ -10,7 +10,7 @@
 | `quantification.yml` | 量化参数：单遍阈值、切块大小、压缩率、路由/预取预算、四维打分权重、可计算指标公式 | Router / Prefetch / Skill 参数来源、`dictionary_compute`、`dictionary_quantify` |
 | `scenarios.yml` | 附件总结场景清单（id、模板路径、关注点、关键词、权重） | `dictionary_lookup(category="scenario")`、`dictionary_quantify` 场景推荐；与 `agent/skills/attachment-summary/reference/index.md` 保持一致 |
 | `lexicons.yml` | 词表：时效性信号词、显式联网/禁网短语、省略/重做触发词、附件深度分析意图词 | ThinkingRouter 兜底启发式、省略继承、附件意图升级 |
-| `materials/` | 用户可自行放入的参考材料（`.md` / `.markdown` / `.txt`，支持子目录）；`dictionary_lookup` 通过本地 SQLite FTS5 + BM25 + jieba 分词索引增量检索（无需 embedding），返回相对路径与片段 | 资料库检索 |
+| `materials/` | 用户可自行放入的参考材料（`.md` / `.markdown` / `.txt`，支持子目录）；`dictionary_lookup` 通过本地 SQLite FTS5 + BM25 + jieba 分词索引增量检索（无需 embedding），返回相对路径与片段；配置 `DASHSCOPE_API_KEY` + `DASHSCOPE_WORKSPACE_ID` 后由百炼 `decision-model` 对 BM25 候选做证据相关性重排（失败自动回退 BM25） | 资料库检索 |
 
 ## Agent 侧工具
 

@@ -45,7 +45,6 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         settings = Settings(
-            provider="dashscope",
             data_dir=Path(self.tmp.name),
             dictionary_dir=DEFAULT_DICTIONARY_DIR,
             skills_dir=DEFAULT_SKILLS_DIR,
@@ -275,7 +274,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             events.append(evt)
         err = [e for e in events if e["type"] == "error"]
         self.assertTrue(err)
-        self.assertIn("DASHSCOPE_API_KEY", err[0]["message"])
+        self.assertIn("DEEPSEEK_API_KEY", err[0]["message"])
         self.assertEqual(events[-1]["type"], "done")
 
     async def test_upload_and_missing_attachment(self) -> None:

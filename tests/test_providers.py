@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Provider wiring tests (DeepSeek / DashScope) — no network calls."""
+"""Provider wiring tests (DeepSeek chat LLM only) — no network calls."""
 from __future__ import annotations
 
 import os
@@ -29,7 +29,6 @@ class DeepSeekProviderTests(unittest.TestCase):
             standard_model="deepseek-flash",
             strong_model="deepseek-v4-pro",
             classifier_model="deepseek-flash",
-            prefetch_model="",
             data_dir=Path(self.tmp.name),
             dictionary_dir=DEFAULT_DICTIONARY_DIR,
             skills_dir=DEFAULT_SKILLS_DIR,
@@ -118,9 +117,8 @@ class DeepSeekProviderTests(unittest.TestCase):
         self.assertIsNone(summary["models"]["prefetch"])
         self.assertNotIn("sk-test-deepseek", str(summary))
 
-    def test_from_env_selects_deepseek(self) -> None:
+    def test_from_env_uses_deepseek_defaults(self) -> None:
         env = {
-            "AGENT_PROVIDER": "deepseek",
             "DEEPSEEK_API_KEY": "sk-env-deepseek",
         }
         with mock.patch.dict(os.environ, env, clear=False):
@@ -140,33 +138,19 @@ class DeepSeekProviderTests(unittest.TestCase):
         self.assertEqual(settings.standard_model, "deepseek-flash")
         self.assertEqual(settings.strong_model, "deepseek-v4-pro")
         self.assertEqual(settings.classifier_model, "deepseek-flash")
-        self.assertEqual(settings.prefetch_model, "")
         self.assertEqual(settings.router_timeout, 6.0)
 
-
-class DashScopeProviderTests(unittest.TestCase):
-    def test_dashscope_defaults_keep_prefetch(self) -> None:
+    def test_dashscope_key_is_not_used_as_chat_llm(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             settings = Settings(
-                provider="dashscope",
                 dashscope_api_key="sk-test-dashscope",
                 data_dir=Path(tmp),
                 dictionary_dir=DEFAULT_DICTIONARY_DIR,
                 skills_dir=DEFAULT_SKILLS_DIR,
             )
-            bundle = build_models(settings)
-            self.assertEqual(bundle.fast.model, "qwen-flash")
-            self.assertEqual(bundle.standard.model, "qwen-plus")
-            self.assertEqual(bundle.strong.model, "qwen3.8-max")
-            self.assertIsNotNone(bundle.prefetch)
-            self.assertFalse(bundle.prefetch.stream)
-            self.assertFalse(bundle.prefetch.parameters.thinking_enable)
-            self.assertEqual(bundle.prefetch.model, "qwen-flash")
-            runtime = Runtime(settings)
-            agent = runtime.build_agent()
-            prefetch, router = agent._reply_middlewares
-            self.assertIsInstance(prefetch, FreshnessPrefetchMiddleware)
-            self.assertIsNotNone(prefetch.prefetcher)
+            self.assertFalse(settings.configured)
+            with self.assertRaises(Exception):
+                build_models(settings)
 
 
 if __name__ == "__main__":
@@ -174,37 +158,30 @@ if __name__ == "__main__":
 
 
 class ErrorMappingTests(unittest.TestCase):
-    def test_auth_hint_points_to_provider_env(self) -> None:
+    def test_auth_hint_points_to_deepseek_env(self) -> None:
         from agent.session import _friendly_error
 
         t, m = _friendly_error(
-            "Error code: 401 - Invalid API-key provided. For details, see: https://help.aliyun.com/...",
+            "Error code: 401 - Authentication Fails",
             "authentication",
-            "dashscope",
         )
         self.assertEqual(t, "authentication")
         self.assertIn("模型鉴权失败", m)
-        self.assertIn("DASHSCOPE_API_KEY", m)
-        self.assertIn("AGENT_PROVIDER=deepseek", m)
         self.assertIn("DEEPSEEK_API_KEY", m)
-
-        t, m = _friendly_error("Error code: 401 - Authentication Fails", "authentication", "deepseek")
-        self.assertIn("AGENT_PROVIDER=deepseek", m)
-        self.assertIn("DEEPSEEK_API_KEY", m)
-        self.assertNotIn("AGENT_PROVIDER=dashscope", m)
+        self.assertNotIn("DASHSCOPE_API_KEY", m)
 
     def test_other_common_errors(self) -> None:
         from agent.session import _friendly_error
 
-        _, m = _friendly_error("Error code: 429 - Rate limit reached", "rate_limit", "deepseek")
+        _, m = _friendly_error("Error code: 429 - Rate limit reached", "rate_limit")
         self.assertIn("限流", m)
-        _, m = _friendly_error("Insufficient Balance", "invalid_request", "deepseek")
+        _, m = _friendly_error("Insufficient Balance", "invalid_request")
         self.assertIn("余额不足", m)
-        _, m = _friendly_error("Model Not Exist", "invalid_request", "deepseek")
+        _, m = _friendly_error("Model Not Exist", "invalid_request")
         self.assertIn("模型名称不可用", m)
-        _, m = _friendly_error("Connection error.", "connection", "deepseek")
+        _, m = _friendly_error("Connection error.", "connection")
         self.assertIn("无法连接模型服务", m)
-        t, m = _friendly_error("something odd", "internal", "deepseek")
+        t, m = _friendly_error("something odd", "internal")
         self.assertEqual((t, m), ("internal", "something odd"))
 
 
@@ -220,7 +197,6 @@ class AuthFailureFlowTests(unittest.IsolatedAsyncioTestCase):
             settings = Settings(
                 provider="deepseek",
                 deepseek_api_key="sk-test",
-                prefetch_model="",
                 data_dir=Path(tmp),
                 dictionary_dir=DEFAULT_DICTIONARY_DIR,
                 skills_dir=DEFAULT_SKILLS_DIR,
@@ -249,7 +225,6 @@ class AuthFailureFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(end["error"]["type"], "authentication")
             self.assertIn("模型鉴权失败", end["error"]["message"])
             self.assertIn("DEEPSEEK_API_KEY", end["error"]["message"])
-            self.assertIn("AGENT_PROVIDER=deepseek", end["error"]["message"])
             # Reported once via the end event (no duplicate raw error event).
             self.assertEqual([e["type"] for e in events].count("error"), 0)
             self.assertEqual(events[-1]["type"], "done")

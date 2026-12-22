@@ -149,6 +149,7 @@ class Dictionary:
     lexicons: dict = field(default_factory=dict)
     index_path: Path | None = None
     refresh_interval: float = 5.0
+    decision_scorer: Any = None
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
@@ -222,6 +223,7 @@ class Dictionary:
                     folder,
                     db_path,
                     refresh_interval=self.refresh_interval,
+                    decision_scorer=self.decision_scorer,
                 )
             else:
                 self._material_index.refresh(force=True)
@@ -381,6 +383,10 @@ class Dictionary:
             for hit in material_hits:
                 filename = hit["path"]
                 line = hit["line"]
+                if "decision_score" in hit:
+                    material_score = 2.0 + 4.0 * hit["decision_score"]
+                else:
+                    material_score = 2.0 + 4.0 * (hit["relevance"] / best)
                 hits.append(
                     {
                         "type": "material",
@@ -390,7 +396,12 @@ class Dictionary:
                         "snippet": hit["content"].replace("\n", " ")[:200],
                         "filename": filename,
                         "line": line,
-                        "_score": 2.0 + 4.0 * (hit["relevance"] / best),
+                        **(
+                            {"decision_score": round(hit["decision_score"], 4)}
+                            if "decision_score" in hit
+                            else {}
+                        ),
+                        "_score": material_score,
                     },
                 )
 
