@@ -48,7 +48,7 @@ from agent import __version__ as AGENT_VERSION  # noqa: E402
 from agent.agent_factory import Runtime  # noqa: E402
 from agent.config import Settings  # noqa: E402
 from agent.session import ChatSession, SessionManager  # noqa: E402
-from agent.workspace.parsers import SUPPORTED_EXTENSIONS  # noqa: E402
+from agent.skills.knowledge.scripts.workspace.parsers import SUPPORTED_EXTENSIONS  # noqa: E402
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -160,6 +160,7 @@ def create_app(
                 "version": AGENT_VERSION,
                 "model_error": rt.model_error,
                 "router_key": "ThinkingRouterMiddleware",
+                "subagents": rt.subagents.list_info(),
                 "supported_extensions": sorted(SUPPORTED_EXTENSIONS),
                 "max_upload_mb": rt.settings.max_upload_mb,
                 "dictionary": {
@@ -312,6 +313,31 @@ def create_app(
         cancelled = hub.cancel(sid)
         return JSONResponse({"ok": True, "cancelled": cancelled})
 
+    async def list_subagents(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        return JSONResponse({"subagents": rt.subagents.list_info()})
+
+    async def get_output(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        raw = request.path_params.get("path", "")
+        root = (rt.settings.data_dir / "outputs").resolve()
+        try:
+            target = (root / raw).resolve()
+            target.relative_to(root)
+        except (ValueError, OSError):
+            return _json_error("文件不存在", 404)
+        if not target.is_file():
+            return _json_error("文件不存在", 404)
+        media_type = {
+            ".svg": "image/svg+xml",
+            ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".html": "text/html",
+            ".json": "application/json",
+            ".txt": "text/plain",
+            ".md": "text/markdown; charset=utf-8",
+        }.get(target.suffix.lower(), "application/octet-stream")
+        return FileResponse(target, media_type=media_type, filename=target.name)
+
     routes = [
         Route("/", index, methods=["GET"]),
         Route("/api/health", health, methods=["GET"]),
@@ -322,6 +348,8 @@ def create_app(
         Route("/api/sessions/{sid}/upload", upload, methods=["POST"]),
         Route("/api/sessions/{sid}/chat", chat, methods=["POST"]),
         Route("/api/sessions/{sid}/cancel", cancel, methods=["POST"]),
+        Route("/api/subagents", list_subagents, methods=["GET"]),
+        Route("/api/outputs/{path:path}", get_output, methods=["GET"]),
         Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
     ]
 

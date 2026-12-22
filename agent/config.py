@@ -149,7 +149,7 @@ class Settings:
 
     # Misc
     timezone: str = "Asia/Shanghai"
-    agent_name: str = "knowledge_assistant"
+    agent_name: str = "main_assistant"
 
     # WebUI
     webui_host: str = "127.0.0.1"
@@ -228,7 +228,7 @@ class Settings:
             skills_dir=data_path("AGENT_SKILLS_DIR", DEFAULT_SKILLS_DIR),
             data_dir=data_path("AGENT_DATA_DIR", DEFAULT_DATA_DIR),
             timezone=_env_str("AGENT_TIMEZONE", "Asia/Shanghai"),
-            agent_name=_env_str("AGENT_NAME", "knowledge_assistant"),
+            agent_name=_env_str("AGENT_NAME", "main_assistant"),
             webui_host=_env_str("WEBUI_HOST", "127.0.0.1"),
             webui_port=_env_int("WEBUI_PORT", 8000),
             max_upload_mb=_env_int("WEBUI_MAX_UPLOAD_MB", 25),

@@ -89,26 +89,30 @@ class DeepSeekProviderTests(unittest.TestCase):
         self.assertIs(router.models["simple"], runtime.models.fast)
         self.assertIs(router.models["medium"], runtime.models.standard)
         self.assertIs(router.models["complex"], runtime.models.strong)
-        # Tool schemas include attachment + dictionary + reference tools.
+        # Main agent delegates to parallel sub-agents instead of owning
+        # knowledge tools itself.
         import asyncio
 
         names = {
             schema["function"]["name"]
             for schema in asyncio.run(agent.toolkit.get_tool_schemas([]))
         }
-        for expected in (
-            "Skill",
-            "attachment_outline",
-            "attachment_read",
-            "attachment_find",
-            "attachment_build_cards",
-            "dictionary_lookup",
-            "dictionary_entry",
-            "dictionary_compute",
-            "dictionary_quantify",
-            "reference_read",
-        ):
+        for expected in ("subagent_list", "subagent_run"):
             self.assertIn(expected, names)
+        self.assertNotIn("attachment_outline", names)
+        self.assertIn("knowledge", agent._system_prompt)
+        self.assertIn("drawing", agent._system_prompt)
+        self.assertIn("ppt", agent._system_prompt)
+
+        # Knowledge is now a sub-agent with its own skill/tool configuration.
+        knowledge = runtime.subagents.get("knowledge")
+        self.assertIsNotNone(knowledge)
+        info = knowledge.info()
+        self.assertIn("knowledge", info["skills"])
+        self.assertIn("attachment-summary", info["skills"])
+        self.assertIn("attachment_outline", info["tools"])
+        self.assertIn("skill_call", info["tools"])
+        self.assertGreaterEqual(info["max_iters"], 1)
 
     def test_public_summary_masks_prefetch(self) -> None:
         summary = self.settings.public_summary()

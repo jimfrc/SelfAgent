@@ -782,7 +782,7 @@ async def on_system_prompt(self, agent: Agent, current_prompt: str) -> str:
 ### 5.8 实现骨架
 
 ```python
-# app/prefetch/search_client.py
+# agent/middleware/prefetch/search_client.py
 class FreshnessPrefetcher:
     """与 Agent 完全隔离的检索摘要器；封装供应商搜索参数。"""
 
@@ -810,7 +810,7 @@ class FreshnessPrefetcher:
             return Brief.error(now, reason=type(exc).__name__)
 
 
-# app/middleware/prefetch.py
+# agent/middleware/prefetch/middleware.py
 _RESUME_EVENTS = (UserConfirmResultEvent, UserInterruptEvent, ExternalExecutionResultEvent)
 
 
@@ -929,7 +929,7 @@ def build_agent(*, session_state, chat_models, classifier_model, prefetch_model)
 
     return Agent(
         name="knowledge_assistant",
-        system_prompt=BASE_SYSTEM_PROMPT,
+        system_prompt=MAIN_SYSTEM_PROMPT,
         model=chat_models["medium"],  # 默认档；Router 每轮按需切换并恢复
         toolkit=toolkit,
         middlewares=[prefetch, router],  # Router 在内层，先处理 ReplyStartEvent
@@ -970,3 +970,88 @@ def build_agent(*, session_state, chat_models, classifier_model, prefetch_model)
 - **证据卡持久化与复用**：同一附件被多次追问时复用已生成的证据卡（按 `doc_id` + 内容哈希缓存），只重跑与当前场景/问题相关的 Reduce。
 - **模板版本化与自动校验**：模板文件带 `version`，在 CI 中对每个模板跑样例回归；新增场景只需增加索引条目与模板文件，不改 Skill 逻辑。
 - **指标面板与灰度**：按 Router 档位、Prefetch 状态拆分的延迟/成本/满意度看板，支持按流量百分比灰度新提示词或新模型。
+
+
+---
+
+## 8. 子 Agent 子系统（`agent/subagent/`）
+
+### 8.1 定位
+
+知识库助手与绘图、PPT 一样，都是系统中的并列子 Agent；对话主 Agent 改为编排型主助手（`agent/main_agent.py`）：直接回答简单问题，并通过 `subagent_list` / `subagent_run` 将专业任务委派给三个并列子 Agent（`knowledge` / `drawing` / `ppt`）。路由与预取中间件留在主 Agent 对话层，不再进入子 Agent。
+
+### 8.2 模块划分
+
+```text
+agent/
+├─ main_agent.py         主 Agent 装配：委派工具 + ThinkingRouter / Prefetch 中间件
+├─ middleware/           Router / Prefetch 中间件
+├─ tools/                通用/共享工具脚本（可跨 skill / 子 Agent 复用）
+│  ├─ README.md          目录说明
+│  ├─ attachment.py      attachment_* 共享工具
+│  ├─ dictionary.py      dictionary_* 共享工具
+│  ├─ reference.py       reference_read 共享工具
+│  ├─ knowledge.py       知识库技能工具组装（build_knowledge_tools）
+│  ├─ drawing.py         drawing_chart / drawing_create_svg 工具定义
+│  └─ ppt.py             ppt_create 工具定义
+├─ skills/               技能目录：SKILL.md（说明+参数文档）+ 可选专用生成脚本 scripts/
+│  ├─ knowledge/
+│  │  ├─ SKILL.md        知识库助手规范 + 工具参数表（引用 agent/tools/knowledge.py）
+│  │  └─ scripts/kb/     知识库本地检索与重排（chunking / material_index / decision_scorer / rank_extension / tokenizer / native）
+│  ├─ drawing/
+│  │  ├─ SKILL.md        绘图规范 + 工具参数表
+│  │  └─ scripts/charts.py            SVG 渲染与校验
+│  ├─ ppt/
+│  │  ├─ SKILL.md        PPT 规范 + ppt_create 参数/版式说明
+│  │  └─ scripts/pptx_writer.py       PPTX 生成
+│  └─ attachment-summary/SKILL.md + reference/   附件总结模板与参考资料
+└─ subagent/             并列子 Agent（配置扁平化）与 config/ 基础设施
+   ├─ knowledge.py       声明 SubAgentConfig（skills = knowledge + attachment-summary）
+   ├─ drawing.py         声明 SubAgentConfig（skills = drawing）
+   ├─ ppt.py             声明 SubAgentConfig（skills = ppt）
+   └─ config/
+      ├─ base.py         SubAgentConfig / SubAgentContext / Artifact / Skill 与 MCP 装载
+      ├─ registry.py     SubAgentRegistry 与 build_subagent_registry
+      ├─ skill_runner.py 技能脚本懒加载 + 通用 skill_call 调度工具
+      └─ tools.py        subagent_list / subagent_run 委派工具
+```
+
+### 8.3 子 Agent 配置（`SubAgentConfig`）
+
+每个子 Agent 配置（`agent/subagent/<name>.py`）只做声明，不写实现脚本：
+
+| 字段 | 作用 |
+| --- | --- |
+| `skills` | 需要按需加载的外部技能目录名（位于 `agent/skills/<name>/SKILL.md`），运行时逐个用 `LocalSkillLoader` 注入 Toolkit（列出 `<agent-skills>` 并提供 `Skill` 工具）；纯说明性规范可直接写在 `system_prompt`，`skills=()` 即不注册 Skill 工具 |
+| `tool_scripts` | 显式声明技能与工具 builder 的映射：`(("drawing", "agent.tools.drawing:build_drawing_tools"),)`，`skill_runner` 在首次 `skill_call` 时按此懒加载 |
+| `tools` | 该子 Agent 通过技能 scripts 可调用的工具名清单（含 `Skill`、`skill_call`），仅供 `/api/subagents` 展示与核对 |
+| `mcps` | MCP 连接配置字典元组：`stdio`（`command`/`args`/`env`/`cwd`）或 `http`（`url`/`headers`/`timeout`），支持 `enabled`、`stateful`；运行时转为 AgentScope `MCPClient`，有状态连接在任务结束后关闭 |
+| `max_iters` | ReAct 轮数，直接传入 `ReActConfig(max_iters=...)` |
+| `model_tier` | 使用的模型档位（`fast` / `standard` / `strong`） |
+| `middlewares` | 声明保留字段；主 Agent 的 Router/Prefetch 在 `agent/main_agent.py` 注册，子 Agent 当前为空 |
+| `system_prompt` | 简短身份与使用方式引导（先 `Skill` 阅读技能，再 `skill_call` 调用）；完整工作规范与工具参数写在 `agent/skills/<skill>/SKILL.md` |
+| （tool scripts） | `tool_scripts` 指向 `agent/tools/` 中的 builder：`knowledge.py`、`drawing.py`、`ppt.py`，统一签名 `build_*_tools(runtime, bundle, context) -> list[ToolBase]`；渲染/生成脚本保留在 `agent/skills/<skill>/scripts/`，由 builder 引用；`skill_runner` 在首次 `skill_call` 时导入并调用 |
+
+默认配置：
+
+| 子 Agent | skills | tools | mcps | max_iters |
+| --- | --- | --- | --- | --- |
+| `knowledge` | `knowledge`、`attachment-summary` | `attachment_*`、`dictionary_*`、`reference_read` | `()` | 12 |
+| `drawing` | `drawing` | `drawing_chart`、`drawing_create_svg` | `()` | 10 |
+| `ppt` | `ppt` | `ppt_create` | `()` | 10 |
+
+三个子 Agent 实际进入模型上下文的工具都只有 `Skill` 与 `skill_call`（约 1k 字符 schema），业务工具 schema 不再常驻；`SKILL.md` 仅在 `Skill` 调用后加载，`scripts/` 仅在首次 `skill_call` 时导入。
+
+### 8.4 运行模型
+
+1. **隔离执行**：`AgentSubAgent.run(task, context)` 为每次任务创建全新的 `AgentState` 与 AgentScope `Agent`，只接收自包含的 `task` 文本；模型使用 Runtime 的 `ModelsBundle`。
+2. **产物登记**：工具通过 `SubAgentContext.save_artifact()` 写入 `data/outputs/<subagent>/`，自动生成 `Artifact` 记录；`SubAgentResult.render()` 把文本结果与产物路径一起返回给主 Agent。
+3. **主 Agent 接入**：`Runtime.build_agent / build_toolkit / build_middlewares` 委托给 `agent/main_agent.py`；主 Agent 只挂 `subagent_list` / `subagent_run` 两个委派工具，`subagent_run` 的 `task` 必须自包含（附件任务把 `doc_id` 传给 `knowledge`，复合任务可先调 `knowledge` 再把要点传给 `drawing` / `ppt`）。
+4. **注册表信息**：`list_info()` 与 `GET /api/subagents` 返回每个子 Agent 的 `skills` / `tools` / `mcps` / `max_iters` / `model_tier`，便于检查配置。
+5. **安全与健壮性**：SVG 校验拒绝脚本/事件属性/外链/DOCTYPE；文件名清洗规避路径穿越与 Windows 保留名；`SubAgentConfig` 校验 `max_iters >= 1`、技能名合法性以及配置工具与 builder 产出的一致性。
+
+### 8.5 对外接口
+
+- `GET /api/health` 返回 `subagents` 清单；`GET /api/subagents` 单独查看子 Agent 配置与能力。
+- `GET /api/outputs/{path}` 读取 `data/outputs/` 下的产物（限制在产物目录内）。
+- 扩展方式：工具 builder 放 `agent/tools/`（`build_*_tools(runtime, bundle, context) -> list[ToolBase]`）；新增 `agent/skills/<skill>/SKILL.md`（工具名、参数与工作规范），生成/渲染脚本放 `agent/skills/<skill>/scripts/`；再新增 `agent/subagent/<name>.py`（声明 `SubAgentConfig`，`skills` 包含该技能，`tool_scripts` 显式引用 builder 如 `("<skill>", "agent.tools.<module>:build_*_tools")`，`system_prompt` 引导先 `Skill` 后 `skill_call`），最后在 `build_subagent_registry` 注册。

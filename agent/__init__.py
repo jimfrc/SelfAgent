@@ -8,7 +8,8 @@ Modules:
     tools            暴露给 Agent 的工具（attachment_* / dictionary_* / reference_read）
     prefetch         隔离检索摘要客户端与提示词
     middleware       ThinkingRouterMiddleware / FreshnessPrefetchMiddleware
-    agent_factory    Agent / Toolkit / 模型装配
+    agent_factory    Runtime / 模型装配 / 子 Agent 注册表
+    subagent         子 Agent 体系（knowledge / drawing / ppt）
     session          会话状态、持久化与对话事件流转
 """
 

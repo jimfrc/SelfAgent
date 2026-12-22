@@ -9,7 +9,7 @@ from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.tool import FunctionTool, ToolBase, ToolChunk
 
 from ..dictionary import Dictionary
-from ..workspace.store import WorkspaceStore
+from agent.skills.knowledge.scripts.workspace.store import WorkspaceStore
 
 READ_ONLY_ALLOW = PermissionDecision(
     behavior=PermissionBehavior.ALLOW,

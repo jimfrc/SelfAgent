@@ -12,8 +12,8 @@ from pathlib import Path
 from agent.dictionary import Dictionary
 from agent.config import DEFAULT_DICTIONARY_DIR
 from agent.tools.attachment import build_attachment_tools
-from agent.workspace.parsers import parse_document
-from agent.workspace.store import (
+from agent.skills.knowledge.scripts.workspace.parsers import parse_document
+from agent.skills.knowledge.scripts.workspace.store import (
     WorkspaceStore,
     build_chunks,
     build_outline,

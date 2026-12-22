@@ -78,12 +78,40 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.tmp.cleanup()
 
     def _first_turn_script(self, doc_id: str):
+        summary = "## 1. 一句话结论\n会议决定追加 15 万元预算用于压测。[§二 段1]"
         return [
+            # main orchestrator delegates to the knowledge sub-agent
+            [
+                TextBlock(text="我先委派知识库助手整理这份附件。"),
+                tool_call(
+                    "call_delegate",
+                    "subagent_run",
+                    {
+                        "agent": "knowledge",
+                        "task": (
+                            f"请总结附件 doc_id={doc_id}（会议纪要），"
+                            "并说明现在有什么最新要求。"
+                        ),
+                    },
+                ),
+            ],
+            # knowledge sub-agent reads the attachment outline
             [
                 TextBlock(text="我先查看附件大纲。"),
-                tool_call("call_1", "attachment_outline", {"doc_id": doc_id}),
+                tool_call(
+                    "call_1",
+                    "skill_call",
+                    {
+                        "skill": "knowledge",
+                        "tool": "attachment_outline",
+                        "arguments": {"doc_id": doc_id},
+                    },
+                ),
             ],
-            "## 1. 一句话结论\n会议决定追加 15 万元预算用于压测。[§二 段1]",
+            # knowledge sub-agent final summary
+            summary,
+            # main orchestrator relays the result
+            summary,
         ]
 
     async def test_full_turn_flow(self) -> None:
@@ -112,7 +140,7 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(start["prefetch"]["status"], "ok")
 
         tool_start = [e for e in events if e["type"] == "tool_start"][0]
-        self.assertEqual(tool_start["name"], "attachment_outline")
+        self.assertEqual(tool_start["name"], "subagent_run")
         tool_end = [e for e in events if e["type"] == "tool_result_end"][0]
         self.assertEqual(tool_end["state"], "success")
 
@@ -133,35 +161,35 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(pcall["tools"])
         self.assertIn("请总结这份会议纪要", pcall["messages"][1].get_text_content())
 
-        # ---- main model used standard tier twice (tool round + final) ----
-        self.assertEqual(len(self.standard.calls), 2)
+        # ---- standard model: main(2) + knowledge sub-agent(2) = 4 calls ----
+        self.assertEqual(len(self.standard.calls), 4)
         self.assertEqual(len(self.fast.calls), 0)
         self.assertEqual(len(self.strong.calls), 0)
 
+        # Main orchestrator: prompts sub-agents + fresh_info injection, no knowledge tools.
         first_call = self.standard.calls[0]
         system_prompt = first_call["messages"][0].get_text_content()
-        self.assertIn("<agent-skills>", system_prompt)
-        self.assertIn("attachment-summary", system_prompt)
         self.assertIn('<fresh_info', system_prompt)
         self.assertIn('status="ok"', system_prompt)
         self.assertIn("示例摘要：目前无额外时效要求。", system_prompt)
+        self.assertIn("subagent_run", system_prompt)
+        self.assertNotIn("<agent-skills>", system_prompt)
         tool_names = {t["function"]["name"] for t in first_call["tools"]}
-        for expected in (
-            "Skill",
-            "attachment_outline",
-            "attachment_read",
-            "attachment_find",
-            "attachment_build_cards",
-            "dictionary_lookup",
-            "dictionary_entry",
-            "dictionary_compute",
-            "dictionary_quantify",
-            "reference_read",
-        ):
-            self.assertIn(expected, tool_names)
+        self.assertEqual(tool_names, {"subagent_list", "subagent_run"})
 
-        # Second model call includes the tool result block.
-        second_messages = self.standard.calls[1]["messages"]
+        # Knowledge sub-agent: own skills + attachment/dictionary/reference tools.
+        knowledge_call = self.standard.calls[1]
+        knowledge_prompt = knowledge_call["messages"][0].get_text_content()
+        self.assertIn("<agent-skills>", knowledge_prompt)
+        self.assertIn("knowledge", knowledge_prompt)
+        self.assertIn("attachment-summary", knowledge_prompt)
+        self.assertIn("skill_call", knowledge_prompt)
+        knowledge_tools = {t["function"]["name"] for t in knowledge_call["tools"]}
+        self.assertEqual(knowledge_tools, {"Skill", "skill_call"})
+        self.assertNotIn("subagent_run", knowledge_tools)
+
+        # Knowledge sub-agent second model call includes the attachment tool result.
+        second_messages = self.standard.calls[2]["messages"]
         tool_results = [
             b
             for m in second_messages
@@ -170,7 +198,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.assertEqual(len(tool_results), 1)
         self.assertIn("minutes.md", str(tool_results[0].output))
-        self.assertIn('<fresh_info', self.standard.calls[1]["messages"][0].get_text_content())
+        # Main orchestrator final call still has fresh_info in system prompt.
+        self.assertIn('<fresh_info', self.standard.calls[3]["messages"][0].get_text_content())
 
         # ---- agent state, model restoration, prefetch cleanup ----
         agent = self.session._agent

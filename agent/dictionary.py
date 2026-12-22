@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from .kb.material_index import MaterialIndex
+from .skills.knowledge.scripts.kb.material_index import MaterialIndex
 
 LOG = logging.getLogger(__name__)
 

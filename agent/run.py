@@ -35,6 +35,11 @@ def _print_banner(runtime: Runtime) -> None:
         )
     elif runtime.model_error:
         print(f"⚠ {runtime.model_error}")
+    if hasattr(runtime, "subagents"):
+        names = ", ".join(
+            f"{a['name']}({a['title']})" for a in runtime.subagents.list_info()
+        )
+        print(f"子 Agent: {names}")
     print("命令: /attach <路径> 添加附件 | /new 新会话 | /history 查看会话列表 | /quit 退出")
     print("=" * 64)
 

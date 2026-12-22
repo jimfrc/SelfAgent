@@ -13,7 +13,7 @@ from agent.dictionary import (
     safe_eval_formula,
 )
 from agent.tools.dictionary import build_dictionary_tools
-from agent.workspace.store import WorkspaceStore
+from agent.skills.knowledge.scripts.workspace.store import WorkspaceStore
 from agent.config import DEFAULT_DICTIONARY_DIR
 
 

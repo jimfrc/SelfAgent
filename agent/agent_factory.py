@@ -1,21 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Assembly of the knowledge assistant: models, toolkit, middlewares, agent."""
+"""Runtime assembly: models, shared stores, and the sub-agent registry.
+
+The conversation agent is the main orchestrator (``agent/main_agent.py``);
+the knowledge assistant lives in ``agent/subagent/knowledge.py`` as one of the
+parallel sub-agents alongside drawing and ppt.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from agentscope.agent import (
-    Agent,
-    ContextConfig,
-    InjectionConfig,
-    ModelConfig,
-    ReActConfig,
-)
+from agentscope.agent import Agent
 from agentscope.middleware import MiddlewareBase
 from agentscope.model import ChatModelBase
-from agentscope.skill import LocalSkillLoader
 from agentscope.state import AgentState
 from agentscope.tool import Toolkit
 
@@ -26,17 +24,14 @@ from .config import (
 )
 from .dictionary import Dictionary
 from .history import HistoryBudget
-from .kb.decision_scorer import build_decision_scorer
-from .middleware.prefetch import FreshnessPrefetchMiddleware
-from .middleware.router import ThinkingRouterMiddleware
-from .prefetch.search_client import FreshnessPrefetcher
-from .prompts import BASE_SYSTEM_PROMPT
-from .tools import (
-    build_attachment_tools,
-    build_dictionary_tools,
-    build_reference_tools,
+from .skills.knowledge.scripts.kb.decision_scorer import build_decision_scorer
+from .skills.knowledge.scripts.workspace.store import WorkspaceStore
+from .main_agent import (
+    build_main_agent,
+    build_main_middlewares,
+    build_main_toolkit,
 )
-from .workspace.store import WorkspaceStore
+from .subagent import build_subagent_registry
 
 ROUTER_KEY = "ThinkingRouterMiddleware"
 
@@ -167,6 +162,8 @@ class Runtime:
                 self.dictionary.threshold("long_attachment_tokens", 12000),
             ),
         )
+        # Specialist sub-agents: knowledge / drawing / ppt (see agent/subagent).
+        self.subagents = build_subagent_registry(self)
         self.models: ModelsBundle | None = None
         self._model_error: str | None = None
         if self.settings.configured:
@@ -227,121 +224,19 @@ class Runtime:
         return result
 
     # ------------------------------------------------------------------
-    # Assembly
+    # Sub-agents
+    # ------------------------------------------------------------------
+    def knowledge_subagent(self):
+        return self.subagents.get("knowledge")
+
+    # ------------------------------------------------------------------
+    # Assembly (main orchestrator agent; sub-agents live in agent/subagent)
     # ------------------------------------------------------------------
     def build_toolkit(self, models: ModelsBundle) -> Toolkit:
-        tools = []
-        tools.extend(
-            build_attachment_tools(
-                self.store,
-                dictionary=self.dictionary,
-                card_model=models.fast,
-            ),
-        )
-        tools.extend(
-            build_dictionary_tools(self.dictionary, store=self.store),
-        )
-        tools.extend(
-            build_reference_tools(
-                self.settings.skills_dir,
-                self.settings.dictionary_dir,
-            ),
-        )
-        skill_loader = LocalSkillLoader(
-            str(self.settings.skills_dir),
-            scan_subdir=True,
-        )
-        return Toolkit(tools=tools, skills_or_loaders=[skill_loader])
+        return build_main_toolkit(self, models)
 
     def build_middlewares(self, models: ModelsBundle) -> list[MiddlewareBase]:
-        d = self.dictionary
-        router_budget = self._history_budget("router")
-        prefetch_budget = self._history_budget("prefetch")
-        default_mode = str(
-            d.budget("router", "default_mode", self.settings.router_default_mode),
-        )
-        # Effective timeout = max(dictionary budget, configured timeout).
-        # dictionary keeps the doc's 2.5 s reference; Settings raises the
-        # default to 6 s for deepseek and honours AGENT_ROUTER_TIMEOUT.
-        router_timeout = max(
-            float(
-                d.budget(
-                    "router",
-                    "timeout_seconds",
-                    self.settings.router_timeout,
-                ),
-            ),
-            float(self.settings.router_timeout),
-        )
-        max_retained = int(
-            d.budget("router", "max_decisions_retained", 50),
-        )
-
-        router = ThinkingRouterMiddleware(
-            classifier=models.classifier,
-            models={
-                "simple": models.fast,
-                "medium": models.standard,
-                "complex": models.strong,
-            },
-            default_mode=default_mode,
-            timeout=router_timeout,
-            max_iters=self._max_iters(),
-            lexicons=self.dictionary.lexicons,
-            history_budget=router_budget,
-            max_decisions_retained=max_retained,
-            timezone_label=self.settings.timezone,
-        )
-
-        middlewares: list[MiddlewareBase] = []
-        prefetcher = None
-        if models.prefetch is not None and self.settings.prefetch_enabled:
-            prefetcher = FreshnessPrefetcher(
-                models.prefetch,
-                timeout=float(
-                    d.budget(
-                        "prefetch",
-                        "timeout_seconds",
-                        self.settings.prefetch_timeout,
-                    ),
-                ),
-                max_chars=int(
-                    d.budget(
-                        "prefetch",
-                        "max_chars",
-                        self.settings.prefetch_max_chars,
-                    ),
-                ),
-                max_facts=int(
-                    d.budget(
-                        "prefetch",
-                        "max_facts",
-                        self.settings.prefetch_max_facts,
-                    ),
-                ),
-                max_fact_chars=int(
-                    d.budget("prefetch", "max_summary_fact_chars", 200),
-                ),
-                timezone_label=self.settings.timezone,
-            )
-        # The prefetch middleware is always registered (outer layer) so the
-        # order contract stays fixed; with ``prefetcher=None`` it behaves as
-        # disabled (no injection, logs a warning once), since the DeepSeek chat
-        # API has no server-side search.
-        prefetch = FreshnessPrefetchMiddleware(
-            prefetcher,
-            router_key=ROUTER_KEY,
-            ttl=float(
-                d.budget("prefetch", "ttl_seconds", self.settings.prefetch_ttl),
-            ),
-            history_budget=prefetch_budget,
-            timezone_label=self.settings.timezone,
-        )
-        # Outer first, router inner: Router handles ReplyStartEvent first,
-        # writes the decision and switches model; Prefetch reads it next.
-        middlewares.append(prefetch)
-        middlewares.append(router)
-        return middlewares
+        return build_main_middlewares(self, models)
 
     def build_agent(
         self,
@@ -349,42 +244,7 @@ class Runtime:
         *,
         models: ModelsBundle | None = None,
     ) -> Agent:
-        bundle = models or self.models
-        if bundle is None:
-            raise AgentNotConfiguredError(
-                self._model_error or _missing_key_message(self.settings),
-            )
-        toolkit = self.build_toolkit(bundle)
-        middlewares = self.build_middlewares(bundle)
-        default_mode = str(
-            self.dictionary.budget(
-                "router",
-                "default_mode",
-                self.settings.router_default_mode,
-            ),
-        )
-        max_iters = self._max_iters()
-        return Agent(
-            name=self.settings.agent_name,
-            system_prompt=BASE_SYSTEM_PROMPT,
-            model=bundle.standard,
-            toolkit=toolkit,
-            middlewares=middlewares,
-            state=state or AgentState(),
-            model_config=ModelConfig(max_retries=0),
-            react_config=ReActConfig(
-                max_iters=int(max_iters.get(default_mode, 8)),
-            ),
-            context_config=ContextConfig(
-                trigger_ratio=0.8,
-                reserve_ratio=0.1,
-            ),
-            injection_config=InjectionConfig(
-                inject_runtime_state=True,
-                timezone=self.settings.timezone,
-                emit_hint_event=True,
-            ),
-        )
+        return build_main_agent(self, state, models=models)
 
 
 def create_runtime(env_file: Path | None = None) -> Runtime:

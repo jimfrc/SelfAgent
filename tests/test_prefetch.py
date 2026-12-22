@@ -25,7 +25,7 @@ from agentscope.state import AgentState
 
 from agent.middleware.prefetch import FreshnessPrefetchMiddleware
 from agent.middleware.router import ThinkingRouterMiddleware
-from agent.prefetch.search_client import (
+from agent.middleware.prefetch.search_client import (
     Brief,
     FreshnessPrefetcher,
     parse_lenient_json,

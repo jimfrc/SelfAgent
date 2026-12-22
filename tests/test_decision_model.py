@@ -11,7 +11,7 @@ from unittest import mock
 
 from agent.config import Settings
 from agent.dictionary import Dictionary
-from agent.kb.decision_scorer import (
+from agent.skills.knowledge.scripts.kb.decision_scorer import (
     BailianDecisionScorer,
     DecisionModelError,
     build_decision_scorer,
@@ -61,7 +61,7 @@ class DecisionScorerTests(unittest.TestCase):
             {"path": "a.md", "heading": "标题A", "content": "片段A", "relevance": 1.0},
             {"path": "b.md", "heading": "", "content": "片段B", "relevance": 0.5},
         ]
-        with mock.patch("agent.kb.decision_scorer.urlopen", side_effect=fake_urlopen):
+        with mock.patch("agent.skills.knowledge.scripts.kb.decision_scorer.urlopen", side_effect=fake_urlopen):
             scores = scorer.score_evidence("差旅标准是什么", candidates)
         self.assertEqual(scores, [0.75, 0.25])
         self.assertTrue(seen["url"].endswith("/compatible-mode/v1/systemone"))
@@ -97,7 +97,7 @@ class DecisionScorerTests(unittest.TestCase):
             {"path": "x.md", "heading": "", "content": f"片段{i}"}
             for i in range(17)
         ]
-        with mock.patch("agent.kb.decision_scorer.urlopen", side_effect=fake_urlopen):
+        with mock.patch("agent.skills.knowledge.scripts.kb.decision_scorer.urlopen", side_effect=fake_urlopen):
             scores = scorer.score_evidence("query", candidates)
         self.assertEqual(len(scores), 17)
         self.assertEqual([len(call) for call in calls], [16, 1])
@@ -105,7 +105,7 @@ class DecisionScorerTests(unittest.TestCase):
     def test_invalid_answer_raises(self) -> None:
         scorer = BailianDecisionScorer("sk-test", endpoint="https://example.test/systemone")
         with mock.patch(
-            "agent.kb.decision_scorer.urlopen",
+            "agent.skills.knowledge.scripts.kb.decision_scorer.urlopen",
             return_value=FakeResponse({"answers": {"candidate_0": {"type": "noul", "noul": 2}}}),
         ):
             with self.assertRaises(DecisionModelError):
