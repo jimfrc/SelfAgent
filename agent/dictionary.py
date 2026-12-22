@@ -12,6 +12,7 @@ The agent references this dictionary to:
 from __future__ import annotations
 
 import ast
+import logging
 import math
 import operator
 import re
@@ -20,6 +21,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from .kb.material_index import MaterialIndex
+
+LOG = logging.getLogger(__name__)
 
 _CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 _TOKEN_RE = re.compile(r"[a-z0-9_]+", re.IGNORECASE)
@@ -142,11 +147,13 @@ class Dictionary:
     scenarios: list[dict] = field(default_factory=list)
     quantification: dict = field(default_factory=dict)
     lexicons: dict = field(default_factory=dict)
-    materials: list[MaterialChunk] = field(default_factory=list)
+    index_path: Path | None = None
+    refresh_interval: float = 5.0
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)
         self._entry_index: dict[str, dict] = {}
+        self._material_index: MaterialIndex | None = None
         self.reload()
 
     # ------------------------------------------------------------------
@@ -186,7 +193,7 @@ class Dictionary:
             for k, v in lexicons_doc.items()
             if isinstance(v, (list, tuple))
         }
-        self.materials = self._load_materials()
+        self._reload_material_index()
 
         self._entry_index = {}
         for entry in self.glossary:
@@ -202,48 +209,29 @@ class Dictionary:
                 {"type": "metric", "id": f"metric:{metric_id}", **metric},
             )
 
-    def _load_materials(self) -> list[MaterialChunk]:
+    def _reload_material_index(self) -> None:
         folder = self.root / "materials"
-        chunks: list[MaterialChunk] = []
-        if not folder.is_dir():
-            return chunks
-        for path in sorted(folder.iterdir()):
-            if not path.is_file() or path.suffix.lower() not in {
-                ".md",
-                ".txt",
-            }:
-                continue
-            if path.name.lower() == "readme.md":
-                continue
-            try:
-                lines = path.read_text(encoding="utf-8-sig").splitlines()
-            except OSError:
-                continue
-            buffer: list[str] = []
-            start_line = 1
-            for idx, line in enumerate(lines, start=1):
-                if line.strip():
-                    if not buffer:
-                        start_line = idx
-                    buffer.append(line.rstrip())
-                elif buffer:
-                    chunks.append(
-                        MaterialChunk(
-                            filename=path.name,
-                            line=start_line,
-                            text="\n".join(buffer),
-                        ),
-                    )
-                    buffer = []
-            if buffer:
-                chunks.append(
-                    MaterialChunk(
-                        filename=path.name,
-                        line=start_line,
-                        text="\n".join(buffer),
-                    ),
+        db_path = (
+            Path(self.index_path)
+            if self.index_path is not None
+            else self.root / ".cache" / "materials.sqlite"
+        )
+        try:
+            if self._material_index is None:
+                self._material_index = MaterialIndex(
+                    folder,
+                    db_path,
+                    refresh_interval=self.refresh_interval,
                 )
-        return chunks
+            else:
+                self._material_index.refresh(force=True)
+        except Exception as exc:  # pragma: no cover - sqlite/disk failures
+            LOG.warning("资料库索引不可用，材料检索已禁用: %s", exc)
+            self._material_index = None
+
+    @property
+    def material_index(self) -> MaterialIndex | None:
+        return self._material_index
 
     # ------------------------------------------------------------------
     # Config accessors
@@ -384,25 +372,27 @@ class Dictionary:
                     )
 
         if category in generic_term_cats or category in material_cats:
-            for chunk in self.materials:
-                score = self._score(
-                    query,
-                    query_terms,
-                    [chunk.filename, chunk.text],
+            material_hits = (
+                self._material_index.search(query, top_k=top_k)
+                if self._material_index is not None
+                else []
+            )
+            best = max((hit["relevance"] for hit in material_hits), default=0.0) or 1.0
+            for hit in material_hits:
+                filename = hit["path"]
+                line = hit["line"]
+                hits.append(
+                    {
+                        "type": "material",
+                        "id": f"{filename}#L{line}",
+                        "title": f"{filename}:{line}",
+                        "category": "material",
+                        "snippet": hit["content"].replace("\n", " ")[:200],
+                        "filename": filename,
+                        "line": line,
+                        "_score": 2.0 + 4.0 * (hit["relevance"] / best),
+                    },
                 )
-                if score > 0:
-                    hits.append(
-                        {
-                            "type": "material",
-                            "id": f"{chunk.filename}#L{chunk.line}",
-                            "title": f"{chunk.filename}:{chunk.line}",
-                            "category": "material",
-                            "snippet": chunk.text.replace("\n", " ")[:200],
-                            "filename": chunk.filename,
-                            "line": chunk.line,
-                            "_score": score,
-                        },
-                    )
 
         hits.sort(key=lambda item: item["_score"], reverse=True)
         results = []
@@ -420,7 +410,11 @@ class Dictionary:
             target.relative_to(folder)
         except ValueError:
             return None
-        if not target.is_file() or target.suffix.lower() not in {".md", ".txt"}:
+        if not target.is_file() or target.suffix.lower() not in {
+            ".md",
+            ".markdown",
+            ".txt",
+        }:
             return None
         return target.read_text(encoding="utf-8-sig", errors="replace")
 

@@ -134,6 +134,44 @@ class DictionaryLoaderTests(unittest.TestCase):
             # Path traversal is rejected.
             self.assertIsNone(d.material_text("../README.md"))
 
+    def test_materials_index_incremental_and_nested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "dictionary"
+            materials = root / "materials"
+            (materials / "nested").mkdir(parents=True)
+            brand = materials / "brand.md"
+            brand.write_text(
+                "# 品牌规范\n\n我们的品牌主色是深海蓝。\n",
+                encoding="utf-8",
+            )
+            extra = materials / "nested" / "expense.txt"
+            extra.write_text(
+                "极光报销需要部门负责人审批后提交财务。\n",
+                encoding="utf-8",
+            )
+            d = Dictionary(root)
+            hits = d.lookup("极光报销", category="material")
+            self.assertTrue(hits)
+            self.assertEqual(hits[0]["filename"], "nested/expense.txt")
+            self.assertEqual(hits[0]["line"], 1)
+            self.assertIn("部门负责人", d.material_text("nested/expense.txt"))
+
+            # Update only the changed file; the index refreshes in place.
+            brand.write_text(
+                "# 品牌规范\n\n更新后的主色为星云紫星河。\n",
+                encoding="utf-8",
+            )
+            d.material_index.refresh(force=True)
+            hits = d.lookup("星云紫星河", category="material")
+            self.assertEqual(hits[0]["filename"], "brand.md")
+            self.assertFalse(d.lookup("深海蓝", category="material"))
+
+            # Removed files disappear from the index.
+            extra.unlink()
+            d.material_index.refresh(force=True)
+            self.assertFalse(d.lookup("极光报销", category="material"))
+            self.assertEqual(d.material_index.file_count, 1)
+
 
 class DictionaryToolTests(unittest.TestCase):
     def setUp(self) -> None:

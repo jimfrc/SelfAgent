@@ -208,7 +208,10 @@ class Runtime:
     def __init__(self, settings: Settings | None = None) -> None:
         self.settings = settings or Settings.from_env()
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
-        self.dictionary = Dictionary(self.settings.dictionary_dir)
+        self.dictionary = Dictionary(
+            self.settings.dictionary_dir,
+            index_path=self.settings.data_dir / "kb" / "dictionary_materials.sqlite",
+        )
         self.store = WorkspaceStore(
             self.settings.workspace_dir,
             single_pass_tokens=int(

@@ -16,6 +16,7 @@ htmlcov/
 .env.*
 !.env.example
 data/
+.cache/
 tests/
 docs/
 *.log
