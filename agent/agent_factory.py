@@ -27,6 +27,7 @@ from .evolution import TrajectoryStore
 from .history import HistoryBudget
 from .memory import MemoryStore
 from .skills.knowledge.scripts.kb.decision_scorer import build_decision_scorer
+from .tasks import ProactiveService, TaskStore
 from .skills.knowledge.scripts.workspace.store import WorkspaceStore
 from .main_agent import (
     build_main_agent,
@@ -180,6 +181,16 @@ class Runtime:
         )
         self.trajectories = TrajectoryStore(self.settings.data_dir / "evolution")
         self.memory_config = mem_cfg
+        pro_cfg = self.dictionary.get("budgets", "proactive", default={}) or {}
+        self.task_store = TaskStore(self.settings.data_dir / "memory" / "tasks.sqlite")
+        self.proactive = ProactiveService(
+            self.task_store,
+            memory_store=self.memory,
+            daily_max=int(pro_cfg.get("daily_max", 3)),
+            enabled=bool(pro_cfg.get("enabled", True)),
+            timezone_label=self.settings.timezone,
+        )
+        self.proactive_config = dict(pro_cfg)
         self.models: ModelsBundle | None = None
         self._model_error: str | None = None
         if self.settings.configured:
@@ -248,8 +259,13 @@ class Runtime:
     # ------------------------------------------------------------------
     # Assembly (main orchestrator agent; sub-agents live in agent/subagent)
     # ------------------------------------------------------------------
-    def build_toolkit(self, models: ModelsBundle) -> Toolkit:
-        return build_main_toolkit(self, models)
+    def build_toolkit(
+        self,
+        models: ModelsBundle,
+        *,
+        session_id: str = "",
+    ) -> Toolkit:
+        return build_main_toolkit(self, models, session_id=session_id)
 
     def build_middlewares(self, models: ModelsBundle) -> list[MiddlewareBase]:
         return build_main_middlewares(self, models)

@@ -43,6 +43,7 @@
     attachments: [],
     streaming: false,
     messagesInner: null,
+    proactiveShown: new Set(),
   };
 
   const TOOL_LABELS = {
@@ -277,6 +278,8 @@
       renderSessionList();
       updateTitle();
       scrollToBottom(true);
+      state.proactiveShown = new Set();
+      await refreshProactive();
     } catch (err) {
       toast('加载会话失败：' + err.message, 'error');
     }
@@ -955,6 +958,7 @@
       finalizeLive(live);
       setStreaming(false);
       await refreshCurrentSession();
+      await refreshProactive();
       els.input.focus();
     }
   }
@@ -1040,6 +1044,112 @@
     } catch (err) {
       toast('上传失败：' + err.message, 'error');
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // Proactive messages (task reminders / confirmations)
+  // ---------------------------------------------------------------------
+  const PROACTIVE_KIND_LABELS = {
+    reminder: '定时提醒',
+    confirm: '待确认',
+    retry: '任务提醒',
+  };
+
+  async function refreshProactive() {
+    if (!state.currentId) return;
+    try {
+      const data = await api(
+        '/api/proactive?unread=1&session_id=' + encodeURIComponent(state.currentId),
+      );
+      (data.messages || []).forEach((msg) => {
+        if (!state.proactiveShown.has(msg.id)) {
+          state.proactiveShown.add(msg.id);
+          appendProactiveCard(msg);
+        }
+      });
+    } catch (e) { /* ignore polling errors */ }
+  }
+
+  function appendProactiveCard(msg) {
+    hideEmptyState();
+    const inner = ensureInner();
+    if (!inner.parentNode) els.messages.appendChild(inner);
+    const card = document.createElement('div');
+    card.className = 'proactive-card';
+    const head = document.createElement('div');
+    head.className = 'proactive-head';
+    head.textContent = '主动消息 · ' + (PROACTIVE_KIND_LABELS[msg.kind] || msg.kind || '提醒');
+    const body = document.createElement('div');
+    body.className = 'proactive-body';
+    body.textContent = msg.content;
+    const actions = document.createElement('div');
+    actions.className = 'proactive-actions';
+    const remove = () => { if (card.parentNode) card.parentNode.removeChild(card); };
+    if (msg.kind === 'confirm' && msg.task_id) {
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'btn btn-primary proactive-btn';
+      okBtn.textContent = '确认执行';
+      okBtn.addEventListener('click', async () => {
+        try {
+          await api('/api/proactive/' + msg.id + '/ack', {
+            method: 'POST',
+            body: JSON.stringify({ decision: 'confirm' }),
+          });
+          toast('已确认任务 ' + msg.task_id, 'ok');
+          remove();
+        } catch (err) { toast('确认失败：' + err.message, 'error'); }
+      });
+      const noBtn = document.createElement('button');
+      noBtn.type = 'button';
+      noBtn.className = 'btn proactive-btn';
+      noBtn.textContent = '取消任务';
+      noBtn.addEventListener('click', async () => {
+        try {
+          await api('/api/proactive/' + msg.id + '/ack', {
+            method: 'POST',
+            body: JSON.stringify({ decision: 'decline' }),
+          });
+          toast('已取消任务', 'ok');
+          remove();
+        } catch (err) { toast('取消失败：' + err.message, 'error'); }
+      });
+      actions.appendChild(okBtn);
+      actions.appendChild(noBtn);
+    } else {
+      const readBtn = document.createElement('button');
+      readBtn.type = 'button';
+      readBtn.className = 'btn btn-primary proactive-btn';
+      readBtn.textContent = '知道了';
+      readBtn.addEventListener('click', async () => {
+        try {
+          await api('/api/proactive/' + msg.id + '/read', { method: 'POST' });
+          remove();
+        } catch (err) { toast('操作失败：' + err.message, 'error'); }
+      });
+      actions.appendChild(readBtn);
+    }
+    const muteBtn = document.createElement('button');
+    muteBtn.type = 'button';
+    muteBtn.className = 'btn proactive-btn';
+    muteBtn.textContent = '不再提醒';
+    muteBtn.addEventListener('click', async () => {
+      const payload = msg.task_id
+        ? { kind: 'task', key: String(msg.task_id) }
+        : { kind: 'global', key: '' };
+      try {
+        await api('/api/proactive/mute', { method: 'POST', body: JSON.stringify(payload) });
+        await api('/api/proactive/' + msg.id + '/read', { method: 'POST' });
+        toast('已停止提醒', 'ok');
+        remove();
+      } catch (err) { toast('设置失败：' + err.message, 'error'); }
+    });
+    actions.appendChild(muteBtn);
+    card.appendChild(head);
+    card.appendChild(body);
+    card.appendChild(actions);
+    inner.appendChild(card);
+    scrollToBottom(true);
   }
 
   // ---------------------------------------------------------------------
@@ -1155,6 +1265,11 @@
         els.input.focus();
       });
     });
+
+    // Poll proactive messages while the page is open.
+    setInterval(() => {
+      if (!state.streaming) refreshProactive();
+    }, 15000);
 
     // Keep scrolled to bottom on resize.
     window.addEventListener('resize', () => {

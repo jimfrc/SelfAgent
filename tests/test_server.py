@@ -198,6 +198,71 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         missing = await self.client.delete(f"/api/memory/{mem['id']}")
         self.assertEqual(missing.status_code, 404)
 
+    async def test_proactive_flow_and_confirmation(self) -> None:
+        created = await self.client.post("/api/sessions")
+        sid = created.json()["session"]["id"]
+
+        # Reminder due in the past is dispatched when the outbox is polled.
+        reminder = self.runtime.task_store.create_task(
+            title="提醒写周报",
+            goal="整理本周进展",
+            session_id=sid,
+            next_action_at="2026-01-01T00:00:00+00:00",
+        )
+        outbox = (
+            await self.client.get(f"/api/proactive?session_id={sid}&unread=1")
+        ).json()
+        self.assertEqual(len(outbox["messages"]), 1)
+        msg = outbox["messages"][0]
+        self.assertEqual(msg["task_id"], reminder["id"])
+        self.assertEqual(msg["kind"], "reminder")
+        self.assertEqual(
+            self.runtime.task_store.get_task(reminder["id"])["status"],
+            "waiting_user",
+        )
+
+        read = await self.client.post(f"/api/proactive/{msg['id']}/read")
+        self.assertEqual(read.status_code, 200)
+        outbox = (
+            await self.client.get(f"/api/proactive?session_id={sid}&unread=1")
+        ).json()
+        self.assertEqual(outbox["messages"], [])
+
+        # Confirmation task: only becomes active after explicit user ack.
+        confirm_task = self.runtime.task_store.create_task(
+            title="生成 PPT",
+            goal="根据财报生成 PPT",
+            session_id=sid,
+            next_action_at="2026-01-01T00:00:00+00:00",
+            next_action_kind="confirm",
+        )
+        outbox = (
+            await self.client.get(f"/api/proactive?session_id={sid}&unread=1")
+        ).json()
+        confirm_msg = outbox["messages"][0]
+        self.assertEqual(confirm_msg["kind"], "confirm")
+        self.assertEqual(
+            self.runtime.task_store.get_task(confirm_task["id"])["status"],
+            "waiting_confirm",
+        )
+        ack = await self.client.post(
+            f"/api/proactive/{confirm_msg['id']}/ack",
+            json={"decision": "confirm"},
+        )
+        self.assertEqual(ack.status_code, 200)
+        self.assertEqual(ack.json()["task"]["status"], "active")
+
+        tasks = (await self.client.get(f"/api/tasks?session_id={sid}")).json()
+        self.assertEqual(len(tasks["tasks"]), 2)
+
+    async def test_proactive_mute_endpoint(self) -> None:
+        resp = await self.client.post(
+            "/api/proactive/mute",
+            json={"kind": "global"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(self.runtime.task_store.is_muted())
+
     async def test_chat_validation_errors(self) -> None:
         sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
         resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "  ", "attachments": []})

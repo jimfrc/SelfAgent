@@ -15,6 +15,7 @@ from agent.config import (
     Settings,
 )
 from agent.memory import MemoryRecallMiddleware
+from agent.tasks import ProactiveMiddleware
 from agent.middleware.prefetch import FreshnessPrefetchMiddleware
 from agent.middleware.router import ThinkingRouterMiddleware
 
@@ -79,9 +80,10 @@ class DeepSeekProviderTests(unittest.TestCase):
 
         agent = runtime.build_agent()
         self.assertIs(agent.model, runtime.models.standard)
-        # Middleware order stays [recall(outer), prefetch, router(inner)].
-        self.assertEqual(len(agent._reply_middlewares), 3)
-        recall, prefetch, router = agent._reply_middlewares
+        # Middleware order: [proactive, recall, prefetch, router(inner)].
+        self.assertEqual(len(agent._reply_middlewares), 4)
+        proactive, recall, prefetch, router = agent._reply_middlewares
+        self.assertIsInstance(proactive, ProactiveMiddleware)
         self.assertIsInstance(recall, MemoryRecallMiddleware)
         self.assertIsInstance(prefetch, FreshnessPrefetchMiddleware)
         self.assertIsInstance(router, ThinkingRouterMiddleware)

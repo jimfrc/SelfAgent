@@ -302,6 +302,7 @@ class ChatSession:
                 "route": None,
                 "prefetch": None,
                 "memory": None,
+                "proactive": None,
                 "finished_reason": None,
                 "error": None,
                 "usage": {
@@ -326,12 +327,14 @@ class ChatSession:
                         assistant["route"] = event.metadata.get("route")
                         assistant["prefetch"] = event.metadata.get("prefetch")
                         assistant["memory"] = event.metadata.get("memory")
+                        assistant["proactive"] = event.metadata.get("proactive")
                         yield {
                             "type": "start",
                             "reply_id": event.reply_id,
                             "session_id": event.session_id,
                             "route": assistant["route"],
                             "prefetch": assistant["prefetch"],
+                            "proactive": assistant["proactive"],
                         }
                     elif isinstance(event, ThinkingBlockStartEvent):
                         item = {

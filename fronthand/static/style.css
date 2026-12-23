@@ -792,3 +792,15 @@ textarea { font-family: inherit; }
 .memory-content { font-size: 14px; line-height: 1.5; word-break: break-word; }
 .memory-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .memory-btn { padding: 4px 10px; font-size: 12px; }
+
+
+/* Proactive message cards */
+.proactive-card {
+  margin: 10px auto; max-width: 760px; width: 100%;
+  border: 1px solid var(--accent, #0f766e); border-radius: 12px;
+  background: var(--accent-soft, #ecfdf5); padding: 12px 14px;
+}
+.proactive-head { font-size: 12px; font-weight: 600; color: var(--accent, #0f766e); margin-bottom: 6px; }
+.proactive-body { font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+.proactive-actions { display: flex; gap: 8px; margin-top: 10px; }
+.proactive-btn { padding: 4px 10px; font-size: 12px; }

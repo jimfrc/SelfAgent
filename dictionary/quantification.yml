@@ -77,8 +77,10 @@ budgets:
     max_global_memories: 200
     recency_half_life_days: 60
   proactive:
-    enabled: false
+    enabled: true
     daily_max: 3
+    max_chars: 800
+    loop_seconds: 30
   evolution:
     enabled: false
     reflect_at: "18:00"

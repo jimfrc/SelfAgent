@@ -129,7 +129,41 @@ def create_app(
         app.state.runtime = rt
         app.state.manager = manager or SessionManager(rt)
         app.state.hub = ChatHub()
-        yield
+        loop_seconds = max(
+            5.0,
+            float(
+                (getattr(rt, "proactive_config", {}) or {}).get(
+                    "loop_seconds",
+                    30,
+                ),
+            ),
+        )
+
+        async def _proactive_loop() -> None:
+            try:
+                while True:
+                    await asyncio.sleep(loop_seconds)
+                    try:
+                        rt.proactive.process_due()
+                    except Exception:
+                        pass
+            except asyncio.CancelledError:
+                return
+
+        proactive_task = (
+            asyncio.create_task(_proactive_loop())
+            if getattr(rt, "proactive", None) is not None
+            else None
+        )
+        try:
+            yield
+        finally:
+            if proactive_task is not None:
+                proactive_task.cancel()
+                try:
+                    await proactive_task
+                except (asyncio.CancelledError, Exception):
+                    pass
 
     async def index(_: Request) -> Response:
         return FileResponse(STATIC_DIR / "index.html")
@@ -191,6 +225,10 @@ def create_app(
         session = mgr.get_session(sid)
         if session is None:
             return _json_error("会话不存在", 404)
+        try:
+            request.app.state.runtime.proactive.process_due(session_id=sid)
+        except Exception:
+            pass
         detail = session.public_detail()
         detail["busy"] = hub.is_running(sid)
         return JSONResponse({"session": detail})
@@ -370,6 +408,99 @@ def create_app(
             return _json_error("记忆条目不存在", 404)
         return JSONResponse({"ok": True})
 
+    async def list_proactive(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        session_id = request.query_params.get("session_id") or None
+        unread_only = request.query_params.get("unread") in ("1", "true", "yes")
+        try:
+            limit = int(request.query_params.get("limit") or 50)
+        except ValueError:
+            limit = 50
+        try:
+            rt.proactive.process_due(session_id=session_id)
+        except Exception:
+            pass
+        messages = rt.task_store.list_proactive(
+            session_id=session_id,
+            unread_only=unread_only,
+            limit=max(1, min(limit, 200)),
+        )
+        return JSONResponse(
+            {
+                "messages": messages,
+                "mutes": rt.task_store.list_mutes(),
+                "remaining_budget": rt.proactive.remaining_budget(),
+            },
+        )
+
+    async def read_proactive(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        mid = request.path_params["mid"]
+        if not rt.task_store.mark_read(int(mid)):
+            return _json_error("主动消息不存在", 404)
+        return JSONResponse({"ok": True})
+
+    async def read_all_proactive(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        session_id = request.query_params.get("session_id") or None
+        if not session_id:
+            try:
+                body = await request.json()
+                session_id = (body or {}).get("session_id") or None
+            except Exception:
+                session_id = None
+        count = rt.task_store.mark_all_read(session_id)
+        return JSONResponse({"ok": True, "read": count})
+
+    async def mute_proactive(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        kind = str((body or {}).get("kind") or "global").strip().lower()
+        key = str((body or {}).get("key") or "").strip()
+        try:
+            rt.proactive.mute(kind, key)
+        except Exception as exc:
+            return _json_error(str(exc), 400)
+        return JSONResponse({"ok": True, "mutes": rt.task_store.list_mutes()})
+
+    async def ack_proactive(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        mid = request.path_params["mid"]
+        try:
+            message = rt.task_store.get_proactive(int(mid))
+        except ValueError:
+            message = None
+        if message is None:
+            return _json_error("主动消息不存在", 404)
+        decision = request.query_params.get("decision") or "confirm"
+        try:
+            body = await request.json()
+            decision = str((body or {}).get("decision") or decision)
+        except Exception:
+            pass
+        rt.task_store.mark_read(int(mid))
+        task = None
+        if message.get("task_id"):
+            if decision == "decline":
+                task = rt.proactive.decline_task(message["task_id"])
+            else:
+                task = rt.proactive.confirm_task(message["task_id"])
+        return JSONResponse({"ok": True, "message": message, "task": task})
+
+    async def list_tasks(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        session_id = request.query_params.get("session_id") or None
+        status = request.query_params.get("status") or "all"
+        tasks = rt.task_store.list_tasks(
+            session_id=session_id,
+            status=status,
+            limit=200,
+        )
+        return JSONResponse({"tasks": tasks})
+
     routes = [
         Route("/", index, methods=["GET"]),
         Route("/api/health", health, methods=["GET"]),
@@ -384,6 +515,12 @@ def create_app(
         Route("/api/memory", list_memory, methods=["GET"]),
         Route("/api/memory/{mid}", forget_memory, methods=["DELETE"]),
         Route("/api/memory/{mid}/confirm", confirm_memory, methods=["POST"]),
+        Route("/api/proactive", list_proactive, methods=["GET"]),
+        Route("/api/proactive/read-all", read_all_proactive, methods=["POST"]),
+        Route("/api/proactive/mute", mute_proactive, methods=["POST"]),
+        Route("/api/proactive/{mid}/read", read_proactive, methods=["POST"]),
+        Route("/api/proactive/{mid}/ack", ack_proactive, methods=["POST"]),
+        Route("/api/tasks", list_tasks, methods=["GET"]),
         Route("/api/outputs/{path:path}", get_output, methods=["GET"]),
         Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
     ]

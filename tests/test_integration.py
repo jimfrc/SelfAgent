@@ -184,6 +184,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "memory_search",
                 "memory_list",
                 "memory_forget",
+                "task_create",
+                "task_update",
+                "task_list",
+                "proactive_mute",
             },
         )
 
