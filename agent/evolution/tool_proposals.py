@@ -316,6 +316,10 @@ def publish_proposal_artifact(
             },
         )
         return registry
+    if kind == "subagent":
+        from .subagent_proposals import publish_subagent_artifact
+
+        return publish_subagent_artifact(store, proposal, registry, now=now)
     if kind == "skill":
         manifest = artifact.get("manifest") or {}
         skill_md = str(artifact.get("skill_md") or "")
@@ -435,9 +439,13 @@ def set_published_enabled(store: Any, proposal_id: str, enabled: bool) -> dict[s
     proposal = store.get_proposal(proposal_id)
     if proposal is None:
         return None
-    if proposal.get("kind") not in ("tool", "skill") or proposal.get("status") != "active":
+    if proposal.get("kind") not in ("tool", "skill", "subagent") or proposal.get("status") != "active":
         return None
-    key = "published_tools" if proposal["kind"] == "tool" else "published_skills"
+    key = {
+        "tool": "published_tools",
+        "skill": "published_skills",
+        "subagent": "published_subagents",
+    }.get(proposal["kind"], "published_tools")
     with store._lock:
         registry = store._load_registry()
         found = False

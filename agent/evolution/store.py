@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-VALID_KINDS = ("rule", "prompt", "tool", "skill")
+VALID_KINDS = ("rule", "prompt", "tool", "skill", "subagent")
 ACTIVE_STATUSES = ("active",)
 
 
@@ -50,6 +50,7 @@ class EvolutionStore:
         self.root = Path(root)
         self.proposals_dir = self.root / "proposals"
         self.proposals_dir.mkdir(parents=True, exist_ok=True)
+        self.auto_disable_threshold = 3
         self.registry_path = self.root / "registry.json"
         self.audit_path = self.root / "audit.jsonl"
         self.state_path = self.root / "state.json"
@@ -63,6 +64,7 @@ class EvolutionStore:
                     "history": [],
                     "published_tools": [],
                     "published_skills": [],
+                    "published_subagents": [],
                 },
             )
 
@@ -90,6 +92,7 @@ class EvolutionStore:
         data.setdefault("history", [])
         data.setdefault("published_tools", [])
         data.setdefault("published_skills", [])
+        data.setdefault("published_subagents", [])
         return data
 
     def _save_registry(self, data: dict[str, Any]) -> None:
@@ -310,7 +313,7 @@ class EvolutionStore:
             percent = max(0, min(100, int(canary_percent)))
             now = _now_iso(self._now())
             registry = self._load_registry()
-            if proposal["kind"] in ("tool", "skill"):
+            if proposal["kind"] in ("tool", "skill", "subagent"):
                 from .tool_proposals import publish_proposal_artifact
 
                 registry = publish_proposal_artifact(
@@ -382,7 +385,7 @@ class EvolutionStore:
             registry["active"] = [
                 item for item in registry["active"] if item.get("id") != pid
             ]
-            for key in ("published_tools", "published_skills"):
+            for key in ("published_tools", "published_skills", "published_subagents"):
                 for item in registry.get(key) or []:
                     if item.get("proposal_id") == pid:
                         item["status"] = "rolled_back"
@@ -397,6 +400,66 @@ class EvolutionStore:
             reason=reason,
         )
         return proposal
+
+    # ------------------------------------------------------------------
+    # Published sub-agent telemetry / auto disable
+    # ------------------------------------------------------------------
+    def record_published_subagent_result(
+        self,
+        proposal_id: str,
+        *,
+        ok: bool,
+        error: str = "",
+        elapsed_ms: int = 0,
+    ) -> dict[str, Any] | None:
+        """Record one evolved sub-agent call; auto-disable after repeated failures."""
+        if not proposal_id:
+            return None
+        now = _now_iso(self._now())
+        with self._lock:
+            registry = self._load_registry()
+            target = None
+            for entry in registry.get("published_subagents") or []:
+                if entry.get("proposal_id") == proposal_id:
+                    target = entry
+                    break
+            if target is None:
+                return None
+            target["last_used_at"] = now
+            target["last_elapsed_ms"] = int(elapsed_ms or 0)
+            auto_disabled = False
+            if ok:
+                target["success_count"] = int(target.get("success_count") or 0) + 1
+                target["consecutive_failures"] = 0
+            else:
+                target["failure_count"] = int(target.get("failure_count") or 0) + 1
+                target["consecutive_failures"] = int(
+                    target.get("consecutive_failures") or 0,
+                ) + 1
+                target["last_error"] = (error or "")[:300]
+                if (
+                    target.get("consecutive_failures", 0)
+                    >= int(self.auto_disable_threshold or 3)
+                    and target.get("status") == "active"
+                ):
+                    target["status"] = "disabled"
+                    target["auto_disabled_at"] = now
+                    auto_disabled = True
+            self._save_registry(registry)
+            if auto_disabled:
+                proposal = self.get_proposal(proposal_id)
+                if proposal is not None:
+                    proposal["disabled"] = True
+                    proposal["updated_at"] = now
+                    self._write_proposal(proposal)
+                self.audit(
+                    "subagent_auto_disabled",
+                    proposal_id=proposal_id,
+                    consecutive_failures=target.get("consecutive_failures"),
+                    last_error=target.get("last_error"),
+                )
+            target["auto_disabled"] = auto_disabled
+            return dict(target)
 
     # ------------------------------------------------------------------
     # Online monitoring / auto rollback

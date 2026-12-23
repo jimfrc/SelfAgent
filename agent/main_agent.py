@@ -81,7 +81,11 @@ def build_main_toolkit(
     session_id: str = "",
 ) -> Toolkit:
     """Main agent toolkit: delegation + memory + task/proactive tools."""
-    tools = build_subagent_tools(runtime.subagents, runtime)
+    tools = build_subagent_tools(
+        runtime.subagents,
+        runtime,
+        session_id=session_id,
+    )
     tools.extend(build_memory_tools(runtime.memory, scope="user:default"))
     tools.extend(
         build_task_tools(

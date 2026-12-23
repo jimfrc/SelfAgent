@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from agentscope.message import SystemMsg, UserMsg
@@ -141,11 +142,17 @@ class ReflectionService:
         new_traces = [t for t in trajectories if str(t.get("created_at") or "") > last]
         feedback_events = self.runtime.trajectories.read_feedback()
         auto_rolled = store.auto_rollback_degraded(feedback_events, trajectories)
+        feedback_case_ids = self._collect_failure_cases(
+            trajectories,
+            feedback_events,
+            state,
+        )
 
         summary: dict[str, Any] = {
             "at": now_iso,
             "new_traces": len(new_traces),
             "auto_rolled_back": auto_rolled,
+            "feedback_cases_added": feedback_case_ids,
             "created": [],
             "skipped": [],
             "skipped_reason": "",
@@ -157,6 +164,7 @@ class ReflectionService:
             return summary
         if self.model is None:
             summary["skipped_reason"] = "model_unavailable"
+            store.save_state(state)
             return summary
 
         candidates = await self._generate(new_traces, feedback_events, store)
@@ -210,14 +218,77 @@ class ReflectionService:
                     "gate_passed": bool((refreshed.get("gate") or {}).get("passed")),
                 },
             )
-        store.save_state({"last_reflected_at": now_iso})
+        state["last_reflected_at"] = now_iso
+        store.save_state(state)
         store.audit(
             "reflection_run",
             new_traces=len(new_traces),
             created=[c["id"] for c in summary["created"]],
             auto_rolled_back=auto_rolled,
+            feedback_cases_added=feedback_case_ids,
         )
         return summary
+
+    def _collect_failure_cases(
+        self,
+        trajectories: list[dict[str, Any]],
+        feedback_events: list[dict[str, Any]],
+        state: dict[str, Any],
+    ) -> list[str]:
+        """Append corrected/reasked turns to the dynamic feedback eval set."""
+        data_dir = getattr(getattr(self.runtime, "settings", None), "data_dir", None)
+        if data_dir is None:
+            return []
+        seen = set(str(x) for x in (state.get("feedback_case_ids") or []))
+        trace_map = {
+            str(t.get("trace_id")): t for t in trajectories
+            if t.get("trace_id")
+        }
+        added: list[str] = []
+        rows: list[str] = []
+        for event in feedback_events:
+            label = str(event.get("feedback") or "")
+            if label not in ("corrected", "reasked"):
+                continue
+            trace_id = str(event.get("trace_id") or "")
+            if not trace_id or trace_id in seen:
+                continue
+            trace = trace_map.get(trace_id)
+            if trace is None:
+                continue
+            goal = str(trace.get("goal") or "").strip()
+            if not goal:
+                continue
+            case_id = f"fb_{trace_id}"
+            correction = str(event.get("correction") or "").strip()
+            rubric = (
+                f"用户对之前回答不满意（{label}）。"
+                + (f"用户纠正/补充：{correction}。" if correction else "")
+                + "回答应针对该反馈改进，避免重复原问题。"
+            )
+            case = {
+                "id": case_id,
+                "input": goal,
+                "min_chars": 5,
+                "weight": 1.0,
+                "rubric": rubric,
+                "source": {
+                    "trace_id": trace_id,
+                    "feedback": label,
+                    "correction": correction,
+                },
+            }
+            rows.append(json.dumps(case, ensure_ascii=False))
+            seen.add(trace_id)
+            added.append(case_id)
+        if rows:
+            path = Path(data_dir) / "evals" / "feedback_cases.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                for row in rows:
+                    fh.write(row + "\n")
+            state["feedback_case_ids"] = sorted(seen)
+        return added
 
     async def _evaluate(
         self,

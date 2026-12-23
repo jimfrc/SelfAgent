@@ -90,6 +90,7 @@ budgets:
     report_dir: data/evals/reports
     auto_rollback_min_samples: 5
     auto_rollback_max_bad_ratio: 0.5
+    subagent_auto_disable_failures: 3
 
 significance:
   # 证据卡要点四维打分权重（合计 = 1.0）

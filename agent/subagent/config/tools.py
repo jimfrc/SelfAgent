@@ -30,6 +30,7 @@ def build_subagent_tools(
     runtime: Any,
     *,
     exclude: Iterable[str] = (),
+    session_id: str = "",
 ) -> list[ToolBase]:
     """Create ``subagent_list`` and ``subagent_run`` tools.
 
@@ -79,7 +80,12 @@ def build_subagent_tools(
                 f"子 Agent '{canonical}' 不能委派给自身，请直接处理或选择其他子 Agent。",
             )
         try:
-            result = await registry.run(canonical, text, runtime=runtime)
+            result = await registry.run(
+                canonical,
+                text,
+                runtime=runtime,
+                session_id=session_id or None,
+            )
         except SubAgentError as exc:
             return _error_chunk(f"子 Agent '{canonical}' 执行失败：{exc}")
         except Exception as exc:  # model / network / tool failure

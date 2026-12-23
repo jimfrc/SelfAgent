@@ -35,6 +35,7 @@ class EvalNotConfigured(RuntimeError):
 SUITE_FILES = {
     "golden": "golden_tasks.jsonl",
     "memory": "memory_cases.jsonl",
+    "feedback": "feedback_cases.jsonl",
 }
 
 
@@ -229,6 +230,8 @@ async def replay_suite(
     judge: Any | None = None,
 ) -> dict[str, Any]:
     """Replay one evaluation suite and persist a report."""
+    if suite == "feedback" and evals_dir is None:
+        evals_dir = runtime.settings.data_dir / "evals"
     cases = load_cases(suite, evals_dir)
     if limit and limit > 0:
         cases = cases[:limit]

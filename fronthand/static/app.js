@@ -1177,8 +1177,11 @@
     els.evolutionModal.hidden = false;
     els.evolutionList.innerHTML = '<div class="memory-empty">加载中…</div>';
     try {
-      const data = await api('/api/evolution/proposals?status=all');
-      renderEvolutionList(data.proposals || [], data.active || []);
+      const [data, dash] = await Promise.all([
+        api('/api/evolution/proposals?status=all'),
+        api('/api/evolution/dashboard').catch(() => null),
+      ]);
+      renderEvolutionList(data.proposals || [], data.active || [], dash);
     } catch (err) {
       els.evolutionList.innerHTML = '';
       const msg = document.createElement('div');
@@ -1196,11 +1199,26 @@
     });
   }
 
-  function renderEvolutionList(proposals, active) {
+  function renderEvolutionList(proposals, active, dashboard) {
     els.evolutionList.innerHTML = '';
     const info = document.createElement('div');
     info.className = 'evolution-summary';
-    info.textContent = '已生效 ' + active.length + ' 条；共 ' + proposals.length + ' 条提案。所有规则/提示词补丁需人工确认后生效。';
+    let summaryText = '已生效 ' + active.length + ' 条；共 ' + proposals.length + ' 条提案。所有规则/提示词补丁需人工确认后生效。';
+    if (dashboard) {
+      const p = dashboard.proposals || {};
+      const a = dashboard.active || {};
+      const o = dashboard.online || {};
+      const r = dashboard.rollbacks || {};
+      const passRate = p.gate_pass_rate === null || p.gate_pass_rate === undefined
+        ? '—' : Math.round(p.gate_pass_rate * 100) + '%';
+      summaryText = '提案 ' + (p.total || 0) + ' 条（门禁通过率 ' + passRate + '）' +
+        ' · 生效 规则/提示词 ' + (a.rules_and_prompts || 0) +
+        ' / 工具 ' + (a.tools || 0) + ' / 技能 ' + (a.skills || 0) +
+        ' / 子Agent ' + (a.subagents || 0) +
+        ' · 轨迹 ' + ((o.total_traces) || 0) + ' · 反馈纠正率 ' +
+        Math.round((o.correction_rate || 0) * 100) + '% · 回滚 ' + (r.total || 0) + ' 次';
+    }
+    info.textContent = summaryText;
     els.evolutionList.appendChild(info);
     if (!proposals.length) {
       const empty = document.createElement('div');
@@ -1216,12 +1234,13 @@
       main.className = 'memory-main';
       const meta = document.createElement('div');
       meta.className = 'memory-meta';
-      const kindLabel = { rule: '规则 L1', prompt: '提示词 L2', tool: '工具 L4', skill: '技能 L3' }[p.kind] || p.kind;
+      const kindLabel = { rule: '规则 L1', prompt: '提示词 L2', tool: '工具 L4', skill: '技能 L3', subagent: '子Agent L4' }[p.kind] || p.kind;
       const statusLabel = (p.status === 'active' && p.disabled) ? '已停用' : (EVOLUTION_STATUS_LABELS[p.status] || p.status);
       meta.textContent = '[' + p.id + '] ' + kindLabel +
         ' · ' + statusLabel +
         (p.status === 'active' && !p.disabled && p.kind !== 'tool' && p.kind !== 'skill' ? ' · 灰度 ' + (p.canary_percent || 100) + '%' : '') +
-        (p.kind === 'tool' || p.kind === 'skill' ? ' · 沙箱发布' : '');
+        (p.kind === 'tool' || p.kind === 'skill' ? ' · 沙箱发布' : '') +
+        (p.kind === 'subagent' ? ' · 受控注册' : '');
       const title = document.createElement('div');
       title.className = 'memory-content';
       title.textContent = p.title || '';
@@ -1251,6 +1270,11 @@
         } else if (c.skill_name !== undefined) {
           gateEl.textContent = '技能校验 ' + (gate.passed ? '通过' : '未通过') +
             ' · 附件 ' + (c.files || 0) + ' 个 · ' + (c.chars || 0) + ' 字';
+        } else if (c.subagent_name !== undefined) {
+          gateEl.textContent = '子Agent 校验 ' + (gate.passed ? '通过' : '未通过') +
+            ' · 技能 ' + ((c.skills || []).join('、') || '无') +
+            ' · max_iters ' + (c.max_iters || 0) +
+            ' · 超时 ' + (c.max_runtime_seconds || 0) + 's';
         } else {
           gateEl.textContent = '门禁 ' + (gate.passed ? '通过' : '未通过') +
             ' · 基线通过率 ' + Number(b.pass_rate || 0).toFixed(2) +
@@ -1288,7 +1312,7 @@
         });
         actions.appendChild(no);
       }
-      if (p.status === 'active' && (p.kind === 'tool' || p.kind === 'skill')) {
+      if (p.status === 'active' && (p.kind === 'tool' || p.kind === 'skill' || p.kind === 'subagent')) {
         const toggle = document.createElement('button');
         toggle.type = 'button'; toggle.className = 'btn memory-btn';
         toggle.textContent = p.disabled ? '启用' : '停用';

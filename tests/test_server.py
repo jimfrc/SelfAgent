@@ -401,6 +401,71 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(skill.status_code, 201)
         self.assertEqual(skill.json()["proposal"]["status"], "gate_passed")
 
+    async def test_evolution_subagent_and_dashboard(self) -> None:
+        resp = await self.client.post(
+            "/api/evolution/proposals/subagent",
+            json={
+                "name": "contract_reviewer",
+                "title": "合同审阅助手",
+                "description": "合同条款审阅与风险提示",
+                "system_prompt": "你是合同审阅子 Agent，请按 knowledge 技能审阅合同条款。",
+                "skills": ["knowledge"],
+                "capabilities": ["合同审阅"],
+                "model_tier": "fast",
+                "max_iters": 5,
+                "max_runtime_seconds": 30,
+                "max_calls_per_session": 2,
+            },
+        )
+        self.assertEqual(resp.status_code, 201)
+        proposal = resp.json()["proposal"]
+        self.assertEqual(proposal["kind"], "subagent")
+        self.assertEqual(proposal["status"], "gate_passed")
+        self.assertNotIn("contract_reviewer", self.runtime.subagents.names())
+
+        approved = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/approve",
+            json={},
+        )
+        self.assertEqual(approved.status_code, 200)
+        self.assertIn("contract_reviewer", self.runtime.subagents.names())
+        infos = {
+            info["name"]: info
+            for info in self.runtime.subagents.list_info()
+        }
+        self.assertEqual(infos["contract_reviewer"].get("origin"), "evolved")
+
+        dashboard = (await self.client.get("/api/evolution/dashboard")).json()
+        self.assertGreaterEqual(dashboard["proposals"]["total"], 1)
+        self.assertEqual(dashboard["active"]["subagents"], 1)
+
+        toggled = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/toggle",
+            json={"enabled": False},
+        )
+        self.assertEqual(toggled.status_code, 200)
+        self.assertNotIn("contract_reviewer", self.runtime.subagents.names())
+
+        rolled = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/rollback",
+            json={},
+        )
+        self.assertEqual(rolled.status_code, 200)
+        self.assertEqual(rolled.json()["proposal"]["status"], "rolled_back")
+        self.assertNotIn("contract_reviewer", self.runtime.subagents.names())
+
+        bad = await self.client.post(
+            "/api/evolution/proposals/subagent",
+            json={
+                "name": "knowledge",
+                "description": "冲突名称",
+                "system_prompt": "这是一个会与内置子 Agent 冲突的配置。",
+                "skills": ["knowledge"],
+            },
+        )
+        self.assertEqual(bad.status_code, 201)
+        self.assertEqual(bad.json()["proposal"]["status"], "gate_failed")
+
     async def test_chat_validation_errors(self) -> None:
         sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
         resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "  ", "attachments": []})

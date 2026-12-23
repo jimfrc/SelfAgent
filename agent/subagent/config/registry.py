@@ -2,6 +2,8 @@
 """Registry of specialist sub-agents (knowledge / drawing / PPT / ...)."""
 from __future__ import annotations
 
+import asyncio
+import time
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -50,6 +52,19 @@ class SubAgentRegistry:
         if name in self._agents:
             raise ValueError(f"子 Agent '{name}' 已注册。")
         self._agents[name] = agent
+
+    def set_evolved(self, agents: Iterable[SubAgent]) -> None:
+        """Replace all ``origin == 'evolved'`` agents with a fresh list."""
+        for name in [
+            name for name, agent in self._agents.items()
+            if getattr(agent, "origin", "") == "evolved"
+        ]:
+            self._agents.pop(name, None)
+        for agent in agents:
+            name = (getattr(agent, "name", "") or "").strip().lower()
+            if not name or name in self._agents:
+                continue
+            self._agents[name] = agent
 
     def canonical(self, name: str | None) -> str | None:
         key = (name or "").strip().lower()
@@ -109,6 +124,27 @@ class SubAgentRegistry:
             )
         if depth > MAX_SUBAGENT_DEPTH:
             raise SubAgentError("子 Agent 委派层级过深，已中止。")
+        evolved = getattr(agent, "origin", "") == "evolved"
+        if evolved and depth > 0:
+            raise SubAgentError(
+                "自进化子 Agent 仅允许由主 Agent 直接调用，禁止子 Agent 之间递归委派。",
+            )
+        if evolved:
+            max_calls = int(getattr(agent, "max_calls_per_session", 5) or 5)
+            usage = getattr(runtime, "_evolved_subagent_usage", None)
+            if not isinstance(usage, dict):
+                usage = {}
+                try:
+                    setattr(runtime, "_evolved_subagent_usage", usage)
+                except Exception:
+                    pass
+            usage_key = (str(session_id or "_default"), agent.name)
+            used = int(usage.get(usage_key, 0))
+            if used >= max_calls:
+                raise SubAgentError(
+                    f"自进化子 Agent '{agent.name}' 已达到本会话调用上限（{max_calls} 次）。",
+                )
+            usage[usage_key] = used + 1
         output_dir = Path(runtime.settings.data_dir) / "outputs"
         context = SubAgentContext(
             runtime=runtime,
@@ -116,7 +152,41 @@ class SubAgentRegistry:
             session_id=session_id,
             depth=depth,
         )
-        return await agent.run(task, context)
+        if not evolved:
+            return await agent.run(task, context)
+        proposal_id = str(getattr(agent, "proposal_id", "") or "")
+        timeout = float(getattr(agent, "max_runtime_seconds", 90) or 90)
+        started = time.monotonic()
+        try:
+            result = await asyncio.wait_for(agent.run(task, context), timeout=timeout)
+        except Exception as exc:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            try:
+                runtime.evolution.record_published_subagent_result(
+                    proposal_id,
+                    ok=False,
+                    error=f"{type(exc).__name__}: {exc}",
+                    elapsed_ms=elapsed_ms,
+                )
+            except Exception:
+                pass
+            if isinstance(exc, asyncio.TimeoutError):
+                raise SubAgentError(
+                    f"自进化子 Agent '{agent.name}' 执行超时（>{timeout}s），已中止。",
+                ) from exc
+            raise
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        try:
+            runtime.evolution.record_published_subagent_result(
+                proposal_id,
+                ok=True,
+                elapsed_ms=elapsed_ms,
+            )
+        except Exception:
+            pass
+        result.metadata.setdefault("elapsed_ms", elapsed_ms)
+        result.metadata.setdefault("origin", "evolved")
+        return result
 
 
 def build_subagent_registry(runtime: Any) -> SubAgentRegistry:

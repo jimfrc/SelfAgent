@@ -48,6 +48,10 @@ from agent import __version__ as AGENT_VERSION  # noqa: E402
 from agent.agent_factory import Runtime  # noqa: E402
 from agent.config import Settings  # noqa: E402
 from agent.evolution import ReflectionScheduler  # noqa: E402
+from agent.evolution.dashboard import build_dashboard  # noqa: E402
+from agent.evolution.subagent_proposals import (  # noqa: E402
+    submit_subagent_proposal,
+)
 from agent.evolution.tool_proposals import (  # noqa: E402
     set_published_enabled,
     submit_skill_proposal,
@@ -571,8 +575,39 @@ def create_app(
         enabled = bool((body or {}).get("enabled", True))
         proposal = set_published_enabled(rt.evolution, pid, enabled)
         if proposal is None:
-            return _json_error("提案不存在或不是已生效的工具/技能", 404)
+            return _json_error("提案不存在或不是已生效的工具/技能/子 Agent", 404)
+        if proposal.get("kind") == "subagent":
+            rt.refresh_evolved_subagents()
         return JSONResponse({"proposal": proposal})
+
+    async def submit_subagent(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error("请求体必须是 JSON", 400)
+        data = body or {}
+        proposal = submit_subagent_proposal(
+            rt.evolution,
+            name=str(data.get("name") or ""),
+            title=str(data.get("title") or ""),
+            description=str(data.get("description") or ""),
+            system_prompt=str(data.get("system_prompt") or ""),
+            skills=list(data.get("skills") or []),
+            capabilities=list(data.get("capabilities") or []),
+            model_tier=str(data.get("model_tier") or "standard"),
+            max_iters=int(data.get("max_iters") or 8),
+            max_runtime_seconds=float(data.get("max_runtime_seconds") or 90),
+            max_calls_per_session=int(data.get("max_calls_per_session") or 5),
+            rationale=str(data.get("rationale") or ""),
+        )
+        return JSONResponse({"proposal": proposal}, status_code=201)
+
+    async def evolution_dashboard(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        return JSONResponse(
+            build_dashboard(rt.evolution, rt.trajectories),
+        )
 
     async def list_proposals(request: Request) -> Response:
         rt: Runtime = request.app.state.runtime
@@ -597,6 +632,8 @@ def create_app(
             proposal = rt.evolution.approve(pid, canary_percent=canary)
         except ValueError as exc:
             return _json_error(str(exc), 400)
+        if proposal.get("kind") == "subagent":
+            rt.refresh_evolved_subagents()
         return JSONResponse({"proposal": proposal})
 
     async def reject_proposal(request: Request) -> Response:
@@ -629,6 +666,8 @@ def create_app(
             )
         except ValueError as exc:
             return _json_error(str(exc), 400)
+        if proposal.get("kind") == "subagent":
+            rt.refresh_evolved_subagents()
         return JSONResponse({"proposal": proposal})
 
     async def run_reflection(request: Request) -> Response:
@@ -676,6 +715,8 @@ def create_app(
         Route("/api/evolution/run", run_reflection, methods=["POST"]),
         Route("/api/evolution/proposals/tool", submit_tool, methods=["POST"]),
         Route("/api/evolution/proposals/skill", submit_skill, methods=["POST"]),
+        Route("/api/evolution/proposals/subagent", submit_subagent, methods=["POST"]),
+        Route("/api/evolution/dashboard", evolution_dashboard, methods=["GET"]),
         Route("/api/evolution/proposals/{pid}/toggle", toggle_proposal, methods=["POST"]),
         Route("/api/evolution/proposals/{pid}/approve", approve_proposal, methods=["POST"]),
         Route("/api/evolution/proposals/{pid}/reject", reject_proposal, methods=["POST"]),

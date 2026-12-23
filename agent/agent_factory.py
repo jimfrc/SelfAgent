@@ -187,8 +187,12 @@ class Runtime:
         self.memory_config = mem_cfg
         evo_cfg = self.dictionary.get("budgets", "evolution", default={}) or {}
         self.evolution = EvolutionStore(self.settings.data_dir / "evolution")
+        self.evolution.auto_disable_threshold = int(
+            evo_cfg.get("subagent_auto_disable_failures", 3),
+        )
         self.evolution_overlay: list[dict[str, Any]] | None = None
         self.evolution_config = dict(evo_cfg)
+        self.refresh_evolved_subagents()
         judge = None
         try:
             from .evals.judge import JudgeClient
@@ -222,6 +226,19 @@ class Runtime:
                 self._model_error = f"模型初始化失败: {type(exc).__name__}: {exc}"
         else:
             self._model_error = _missing_key_message(self.settings)
+
+    def refresh_evolved_subagents(self) -> None:
+        """Reload approved generated sub-agents from the evolution registry."""
+        try:
+            from .evolution.subagent_proposals import load_active_subagents
+
+            agents = load_active_subagents(self.evolution)
+        except Exception:
+            agents = []
+        try:
+            self.subagents.set_evolved(agents)
+        except Exception:
+            pass
 
     @property
     def configured(self) -> bool:
