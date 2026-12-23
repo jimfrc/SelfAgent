@@ -20,6 +20,11 @@
     memoryModal: $('memory-modal'),
     memoryList: $('memory-list'),
     memoryClose: $('memory-close'),
+    evolutionBtn: $('evolution-btn'),
+    evolutionModal: $('evolution-modal'),
+    evolutionList: $('evolution-list'),
+    evolutionClose: $('evolution-close'),
+    evolutionRun: $('evolution-run'),
     themeBtn: $('theme-btn'),
     menuBtn: $('menu-btn'),
     messages: $('messages'),
@@ -61,6 +66,10 @@
     memory_search: '检索长期记忆',
     memory_list: '查看长期记忆',
     memory_forget: '忘记信息',
+    task_create: '创建任务',
+    task_update: '更新任务',
+    task_list: '查看任务',
+    proactive_mute: '停止主动提醒',
   };
 
   const MODE_LABELS = { simple: '简单档', medium: '中等档', complex: '复杂档' };
@@ -1153,6 +1162,138 @@
   }
 
   // ---------------------------------------------------------------------
+  // Evolution center (proposals / gate / approve / rollback)
+  // ---------------------------------------------------------------------
+  const EVOLUTION_STATUS_LABELS = {
+    proposed: '待评测',
+    gate_passed: '通过门禁·待确认',
+    gate_failed: '未通过门禁',
+    active: '已生效',
+    rejected: '已驳回',
+    rolled_back: '已回滚',
+  };
+
+  async function openEvolutionPanel() {
+    els.evolutionModal.hidden = false;
+    els.evolutionList.innerHTML = '<div class="memory-empty">加载中…</div>';
+    try {
+      const data = await api('/api/evolution/proposals?status=all');
+      renderEvolutionList(data.proposals || [], data.active || []);
+    } catch (err) {
+      els.evolutionList.innerHTML = '';
+      const msg = document.createElement('div');
+      msg.className = 'memory-empty';
+      msg.textContent = '加载失败：' + err.message;
+      els.evolutionList.appendChild(msg);
+    }
+  }
+
+  function evolutionAction(pid, action, extra) {
+    const body = extra ? JSON.stringify(extra) : undefined;
+    return api('/api/evolution/proposals/' + encodeURIComponent(pid) + '/' + action, {
+      method: 'POST',
+      body: body,
+    });
+  }
+
+  function renderEvolutionList(proposals, active) {
+    els.evolutionList.innerHTML = '';
+    const info = document.createElement('div');
+    info.className = 'evolution-summary';
+    info.textContent = '已生效 ' + active.length + ' 条；共 ' + proposals.length + ' 条提案。所有规则/提示词补丁需人工确认后生效。';
+    els.evolutionList.appendChild(info);
+    if (!proposals.length) {
+      const empty = document.createElement('div');
+      empty.className = 'memory-empty';
+      empty.textContent = '还没有提案。累计轨迹后点击“立即反思”，或等待每日 18:00 自动反思。';
+      els.evolutionList.appendChild(empty);
+      return;
+    }
+    proposals.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'memory-item evolution-item evolution-status-' + (p.status || 'proposed');
+      const main = document.createElement('div');
+      main.className = 'memory-main';
+      const meta = document.createElement('div');
+      meta.className = 'memory-meta';
+      meta.textContent = '[' + p.id + '] ' + (p.kind === 'rule' ? '规则 L1' : '提示词 L2') +
+        ' · ' + (EVOLUTION_STATUS_LABELS[p.status] || p.status) +
+        (p.status === 'active' ? ' · 灰度 ' + (p.canary_percent || 100) + '%' : '');
+      const title = document.createElement('div');
+      title.className = 'memory-content';
+      title.textContent = p.title || '';
+      const content = document.createElement('pre');
+      content.className = 'evolution-content';
+      content.textContent = p.content || '';
+      main.appendChild(meta);
+      main.appendChild(title);
+      if (p.rationale) {
+        const why = document.createElement('div');
+        why.className = 'memory-meta';
+        why.textContent = '动机：' + p.rationale;
+        main.appendChild(why);
+      }
+      main.appendChild(content);
+      const gate = p.gate;
+      if (gate) {
+        const gateEl = document.createElement('div');
+        gateEl.className = 'memory-meta evolution-gate';
+        const b = gate.baseline || {};
+        const c = gate.candidate || {};
+        if (gate.error) {
+          gateEl.textContent = '门禁评测失败：' + gate.error;
+        } else {
+          gateEl.textContent = '门禁 ' + (gate.passed ? '通过' : '未通过') +
+            ' · 基线通过率 ' + Number(b.pass_rate || 0).toFixed(2) +
+            ' → 候选 ' + Number(c.pass_rate || 0).toFixed(2) +
+            ' · 错误 ' + (b.errors || 0) + ' → ' + (c.errors || 0);
+        }
+        main.appendChild(gateEl);
+      }
+      row.appendChild(main);
+
+      const actions = document.createElement('div');
+      actions.className = 'memory-actions';
+      if (p.status === 'gate_passed') {
+        const ok = document.createElement('button');
+        ok.type = 'button'; ok.className = 'btn btn-primary memory-btn'; ok.textContent = '批准';
+        ok.addEventListener('click', async () => {
+          try { await evolutionAction(p.id, 'approve', { canary_percent: 100 }); toast('已批准 ' + p.id, 'ok'); openEvolutionPanel(); }
+          catch (err) { toast('批准失败：' + err.message, 'error'); }
+        });
+        const canary = document.createElement('button');
+        canary.type = 'button'; canary.className = 'btn memory-btn'; canary.textContent = '灰度10%';
+        canary.addEventListener('click', async () => {
+          try { await evolutionAction(p.id, 'approve', { canary_percent: 10 }); toast('已灰度启用 ' + p.id, 'ok'); openEvolutionPanel(); }
+          catch (err) { toast('启用失败：' + err.message, 'error'); }
+        });
+        actions.appendChild(ok);
+        actions.appendChild(canary);
+      }
+      if (p.status === 'proposed' || p.status === 'gate_failed') {
+        const no = document.createElement('button');
+        no.type = 'button'; no.className = 'btn memory-btn'; no.textContent = '驳回';
+        no.addEventListener('click', async () => {
+          try { await evolutionAction(p.id, 'reject', { reason: 'manual' }); toast('已驳回 ' + p.id, 'ok'); openEvolutionPanel(); }
+          catch (err) { toast('驳回失败：' + err.message, 'error'); }
+        });
+        actions.appendChild(no);
+      }
+      if (p.status === 'active') {
+        const rb = document.createElement('button');
+        rb.type = 'button'; rb.className = 'btn memory-btn'; rb.textContent = '回滚';
+        rb.addEventListener('click', async () => {
+          try { await evolutionAction(p.id, 'rollback', { reason: 'manual' }); toast('已回滚 ' + p.id, 'ok'); openEvolutionPanel(); }
+          catch (err) { toast('回滚失败：' + err.message, 'error'); }
+        });
+        actions.appendChild(rb);
+      }
+      row.appendChild(actions);
+      els.evolutionList.appendChild(row);
+    });
+  }
+
+  // ---------------------------------------------------------------------
   // Composer helpers
   // ---------------------------------------------------------------------
   function autoGrow() {
@@ -1250,6 +1391,17 @@
       uploadFiles(ev.dataTransfer.files);
     });
 
+    els.evolutionBtn?.addEventListener('click', openEvolutionPanel);
+    els.evolutionClose?.addEventListener('click', () => { els.evolutionModal.hidden = true; });
+    els.evolutionModal?.addEventListener('click', (ev) => {
+      if (ev.target === els.evolutionModal) els.evolutionModal.hidden = true;
+    });
+    els.evolutionRun?.addEventListener('click', async () => {
+      try {
+        const resp = await api('/api/evolution/run', { method: 'POST' });
+        toast(resp.started ? '已启动反思任务（完成后刷新查看）' : '反思任务已在运行', 'ok');
+      } catch (err) { toast('启动失败：' + err.message, 'error'); }
+    });
     els.memoryBtn?.addEventListener('click', openMemoryPanel);
     els.memoryClose?.addEventListener('click', () => { els.memoryModal.hidden = true; });
     els.memoryModal?.addEventListener('click', (ev) => {

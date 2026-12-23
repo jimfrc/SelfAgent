@@ -82,11 +82,14 @@ budgets:
     max_chars: 800
     loop_seconds: 30
   evolution:
-    enabled: false
+    enabled: true
     reflect_at: "18:00"
     min_tasks_between_reflect: 1
+    eval_limit: 3
     judge_model: gpt-6.2-sol
     report_dir: data/evals/reports
+    auto_rollback_min_samples: 5
+    auto_rollback_max_bad_ratio: 0.5
 
 significance:
   # 证据卡要点四维打分权重（合计 = 1.0）

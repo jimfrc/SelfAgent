@@ -47,6 +47,7 @@ from starlette.staticfiles import StaticFiles  # noqa: E402
 from agent import __version__ as AGENT_VERSION  # noqa: E402
 from agent.agent_factory import Runtime  # noqa: E402
 from agent.config import Settings  # noqa: E402
+from agent.evolution import ReflectionScheduler  # noqa: E402
 from agent.session import ChatSession, SessionManager  # noqa: E402
 from agent.skills.knowledge.scripts.workspace.parsers import SUPPORTED_EXTENSIONS  # noqa: E402
 
@@ -155,9 +156,20 @@ def create_app(
             if getattr(rt, "proactive", None) is not None
             else None
         )
+        evo_cfg = dict(getattr(rt, "evolution_config", {}) or {})
+        reflection_scheduler = ReflectionScheduler(
+            getattr(rt, "reflection", None),
+            reflect_at=str(evo_cfg.get("reflect_at", "18:00")),
+            enabled=bool(evo_cfg.get("enabled", True)),
+            timezone_label=rt.settings.timezone,
+        )
+        app.state.reflection_scheduler = reflection_scheduler
+        reflection_scheduler.start()
+        app.state.reflection_task = None
         try:
             yield
         finally:
+            reflection_scheduler.stop()
             if proactive_task is not None:
                 proactive_task.cancel()
                 try:
@@ -501,6 +513,84 @@ def create_app(
         )
         return JSONResponse({"tasks": tasks})
 
+    async def list_proposals(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        status = request.query_params.get("status") or "all"
+        return JSONResponse(
+            {
+                "proposals": rt.evolution.list_proposals(status=status),
+                "active": rt.evolution.active_entries(),
+                "audit": rt.evolution.read_audit(limit=30),
+            },
+        )
+
+    async def approve_proposal(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        pid = request.path_params["pid"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        canary = int((body or {}).get("canary_percent", 100))
+        try:
+            proposal = rt.evolution.approve(pid, canary_percent=canary)
+        except ValueError as exc:
+            return _json_error(str(exc), 400)
+        return JSONResponse({"proposal": proposal})
+
+    async def reject_proposal(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        pid = request.path_params["pid"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
+            proposal = rt.evolution.reject(
+                pid,
+                reason=str((body or {}).get("reason") or ""),
+            )
+        except ValueError as exc:
+            return _json_error(str(exc), 400)
+        return JSONResponse({"proposal": proposal})
+
+    async def rollback_proposal(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        pid = request.path_params["pid"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        try:
+            proposal = rt.evolution.rollback(
+                pid,
+                reason=str((body or {}).get("reason") or ""),
+            )
+        except ValueError as exc:
+            return _json_error(str(exc), 400)
+        return JSONResponse({"proposal": proposal})
+
+    async def run_reflection(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        force = request.query_params.get("force") in ("1", "true", "yes")
+        sync = request.query_params.get("sync") in ("1", "true", "yes")
+        reflection = getattr(rt, "reflection", None)
+        if reflection is None:
+            return _json_error("反思服务不可用", 400)
+        if sync:
+            try:
+                result = await reflection.run_once(force=force)
+            except Exception as exc:
+                return _json_error(f"反思任务失败: {exc}", 500)
+            return JSONResponse({"result": result})
+        running = getattr(request.app.state, "reflection_task", None)
+        if running is not None and not running.done():
+            return JSONResponse({"started": False, "reason": "already_running"})
+        request.app.state.reflection_task = asyncio.create_task(
+            reflection.run_once(force=force),
+        )
+        return JSONResponse({"started": True})
+
     routes = [
         Route("/", index, methods=["GET"]),
         Route("/api/health", health, methods=["GET"]),
@@ -521,6 +611,11 @@ def create_app(
         Route("/api/proactive/{mid}/read", read_proactive, methods=["POST"]),
         Route("/api/proactive/{mid}/ack", ack_proactive, methods=["POST"]),
         Route("/api/tasks", list_tasks, methods=["GET"]),
+        Route("/api/evolution/proposals", list_proposals, methods=["GET"]),
+        Route("/api/evolution/run", run_reflection, methods=["POST"]),
+        Route("/api/evolution/proposals/{pid}/approve", approve_proposal, methods=["POST"]),
+        Route("/api/evolution/proposals/{pid}/reject", reject_proposal, methods=["POST"]),
+        Route("/api/evolution/proposals/{pid}/rollback", rollback_proposal, methods=["POST"]),
         Route("/api/outputs/{path:path}", get_output, methods=["GET"]),
         Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
     ]

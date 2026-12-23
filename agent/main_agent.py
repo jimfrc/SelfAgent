@@ -204,13 +204,23 @@ def build_main_agent(
         ),
     )
     max_iters = runtime._max_iters()
+    final_state = state or AgentState()
+    system_prompt = MAIN_SYSTEM_PROMPT
+    evolution = getattr(runtime, "evolution", None)
+    if evolution is not None:
+        additions = evolution.render_prompt_additions(
+            session_id=getattr(final_state, "session_id", "") or "",
+            extra=getattr(runtime, "evolution_overlay", None),
+        )
+        if additions:
+            system_prompt = system_prompt + "\n\n" + additions
     return Agent(
         name=runtime.settings.agent_name,
-        system_prompt=MAIN_SYSTEM_PROMPT,
+        system_prompt=system_prompt,
         model=bundle.standard,
         toolkit=toolkit,
         middlewares=middlewares,
-        state=state or AgentState(),
+        state=final_state,
         model_config=ModelConfig(max_retries=0),
         react_config=ReActConfig(
             max_iters=int(max_iters.get(default_mode, 8)),

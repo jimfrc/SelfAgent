@@ -40,6 +40,7 @@
         <div class="topbar-title" id="topbar-title">新对话</div>
         <div class="topbar-right">
           <span class="pill pill-soft" id="dict-pill" hidden></span>
+          <button id="evolution-btn" class="pill pill-soft" type="button" title="进化中心：规则/提示词提案与审批">进化</button>
           <button id="memory-btn" class="pill pill-soft" type="button" title="查看长期记忆">记忆</button>
           <button id="theme-btn" class="icon-btn" type="button" title="切换浅色/深色主题" aria-label="切换主题">◐</button>
         </div>
@@ -105,6 +106,19 @@
         <button id="memory-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
       </div>
       <div id="memory-list" class="memory-list"></div>
+    </div>
+  </div>
+
+  <div id="evolution-modal" class="modal-overlay" hidden>
+    <div class="modal-panel modal-wide" role="dialog" aria-modal="true" aria-label="进化中心">
+      <div class="modal-head">
+        <strong>进化中心</strong>
+        <div class="evolution-head-actions">
+          <button id="evolution-run" class="btn btn-primary memory-btn" type="button">立即反思</button>
+          <button id="evolution-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+      </div>
+      <div id="evolution-list" class="memory-list"></div>
     </div>
   </div>
 

@@ -23,7 +23,11 @@ from .config import (
     load_dotenv,
 )
 from .dictionary import Dictionary
-from .evolution import TrajectoryStore
+from .evolution import (
+    EvolutionStore,
+    ReflectionService,
+    TrajectoryStore,
+)
 from .history import HistoryBudget
 from .memory import MemoryStore
 from .skills.knowledge.scripts.kb.decision_scorer import build_decision_scorer
@@ -181,6 +185,24 @@ class Runtime:
         )
         self.trajectories = TrajectoryStore(self.settings.data_dir / "evolution")
         self.memory_config = mem_cfg
+        evo_cfg = self.dictionary.get("budgets", "evolution", default={}) or {}
+        self.evolution = EvolutionStore(self.settings.data_dir / "evolution")
+        self.evolution_overlay: list[dict[str, Any]] | None = None
+        self.evolution_config = dict(evo_cfg)
+        judge = None
+        try:
+            from .evals.judge import JudgeClient
+
+            judge = JudgeClient.from_settings(self.settings)
+        except Exception:
+            judge = None
+        self.reflection = ReflectionService(
+            self,
+            model=None,
+            judge=judge,
+            min_tasks=int(evo_cfg.get("min_tasks_between_reflect", 1)),
+            eval_limit=int(evo_cfg.get("eval_limit", 3)),
+        )
         pro_cfg = self.dictionary.get("budgets", "proactive", default={}) or {}
         self.task_store = TaskStore(self.settings.data_dir / "memory" / "tasks.sqlite")
         self.proactive = ProactiveService(

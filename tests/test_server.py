@@ -263,6 +263,59 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(self.runtime.task_store.is_muted())
 
+    async def test_evolution_endpoints(self) -> None:
+        proposal = self.runtime.evolution.submit_proposal(
+            kind="rule",
+            title="先结论",
+            content="回答先给一句话结论。",
+        )
+        self.runtime.evolution.record_gate(
+            proposal["id"],
+            baseline={"pass_rate": 1.0, "errors": 0},
+            candidate={"pass_rate": 1.0, "errors": 0},
+            passed=True,
+            checks={"pass_rate_not_lower": True},
+        )
+        listed = (await self.client.get("/api/evolution/proposals")).json()
+        self.assertTrue(any(p["id"] == proposal["id"] for p in listed["proposals"]))
+        self.assertEqual(listed["active"], [])
+
+        approved = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/approve",
+            json={"canary_percent": 100},
+        )
+        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(approved.json()["proposal"]["status"], "active")
+        listed = (await self.client.get("/api/evolution/proposals")).json()
+        self.assertEqual(len(listed["active"]), 1)
+
+        rolled = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/rollback",
+            json={"reason": "test"},
+        )
+        self.assertEqual(rolled.status_code, 200)
+        self.assertEqual(rolled.json()["proposal"]["status"], "rolled_back")
+
+        proposal2 = self.runtime.evolution.submit_proposal(
+            kind="prompt", title="无需", content="无关补丁",
+        )
+        rejected = await self.client.post(
+            f"/api/evolution/proposals/{proposal2['id']}/reject",
+            json={"reason": "no"},
+        )
+        self.assertEqual(rejected.status_code, 200)
+        self.assertEqual(rejected.json()["proposal"]["status"], "rejected")
+
+        bad = await self.client.post(
+            "/api/evolution/proposals/p_9999/approve",
+            json={},
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        run = await self.client.post("/api/evolution/run?sync=1")
+        self.assertEqual(run.status_code, 200)
+        self.assertIn("result", run.json())
+
     async def test_chat_validation_errors(self) -> None:
         sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
         resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "  ", "attachments": []})
