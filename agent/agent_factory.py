@@ -23,7 +23,9 @@ from .config import (
     load_dotenv,
 )
 from .dictionary import Dictionary
+from .evolution import TrajectoryStore
 from .history import HistoryBudget
+from .memory import MemoryStore
 from .skills.knowledge.scripts.kb.decision_scorer import build_decision_scorer
 from .skills.knowledge.scripts.workspace.store import WorkspaceStore
 from .main_agent import (
@@ -164,6 +166,20 @@ class Runtime:
         )
         # Specialist sub-agents: knowledge / drawing / ppt (see agent/subagent).
         self.subagents = build_subagent_registry(self)
+        # Long-term memory + experience trajectories (self-evolution plan P0/P1).
+        mem_cfg = self.dictionary.get("budgets", "memory", default={}) or {}
+        self.memory = MemoryStore(
+            self.settings.data_dir / "memory" / "memory.sqlite",
+            max_user_memories=int(mem_cfg.get("max_user_memories", 50)),
+            max_global_memories=int(mem_cfg.get("max_global_memories", 200)),
+            candidate_ttl_days=int(mem_cfg.get("candidate_ttl_days", 14)),
+            active_ttl_days=int(mem_cfg.get("active_ttl_days", 90)),
+            recency_half_life_days=float(
+                mem_cfg.get("recency_half_life_days", 60),
+            ),
+        )
+        self.trajectories = TrajectoryStore(self.settings.data_dir / "evolution")
+        self.memory_config = mem_cfg
         self.models: ModelsBundle | None = None
         self._model_error: str | None = None
         if self.settings.configured:

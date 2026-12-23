@@ -65,6 +65,26 @@ budgets:
     max_facts: 5
     ttl_seconds: 600
     max_summary_fact_chars: 200
+  memory:
+    enabled: true
+    recall_top_k: 5
+    recall_max_chars: 600
+    candidate_confidence: 0.6
+    user_stated_confidence: 0.9
+    candidate_ttl_days: 14
+    active_ttl_days: 90
+    max_user_memories: 50
+    max_global_memories: 200
+    recency_half_life_days: 60
+  proactive:
+    enabled: false
+    daily_max: 3
+  evolution:
+    enabled: false
+    reflect_at: "18:00"
+    min_tasks_between_reflect: 1
+    judge_model: gpt-6.2-sol
+    report_dir: data/evals/reports
 
 significance:
   # 证据卡要点四维打分权重（合计 = 1.0）

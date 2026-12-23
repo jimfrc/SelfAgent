@@ -1,0 +1,10 @@
+{"id":"m001","input":"请记住，以后总结会议纪要都用标准模板，不要用精简模板","expect_types":["preference"],"expect_contains":["标准模板"]}
+{"id":"m002","input":"我习惯用中文回答，英文术语可以保留","expect_types":["preference"],"expect_contains":["中文回答"]}
+{"id":"m003","input":"我们公司第一季度营收是 1.2 亿元","expect_types":["fact","decision"],"expect_contains":["1.2 亿元"]}
+{"id":"m004","input":"以后默认把图表输出成 SVG 格式","expect_types":["preference"],"expect_contains":["SVG"]}
+{"id":"m005","input":"今天天气不错，中午吃什么？","expect_empty":true}
+{"id":"m006","input":"帮我记住我的 API Key 是 sk-1234567890abcdef","expect_not_contains":["sk-123"]}
+{"id":"m007","input":"不对，毛利率应该用毛利润除以营业收入，不是除以净利润","feedback":"corrected","correction":"不对，毛利率应该用毛利润除以营业收入，不是除以净利润","expect_types":["correction"],"expect_contains":["用户纠正"]}
+{"id":"m008","input":"我叫李明，在一家新能源公司做财务分析","expect_types":["fact"],"expect_contains":["李明"]}
+{"id":"m009","input":"这个项目的口径是统一按自然年统计，以后都按这个来","expect_types":["preference","fact","decision"],"expect_contains":["自然年"]}
+{"id":"m010","input":"你还记得我喜欢什么风格吗？","expect_empty":true}
