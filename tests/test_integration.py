@@ -188,6 +188,9 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 "task_update",
                 "task_list",
                 "proactive_mute",
+                "evolved_tool_list",
+                "evolved_tool_call",
+                "evolved_skill_read",
             },
         )
 

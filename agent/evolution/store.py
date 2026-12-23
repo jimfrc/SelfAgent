@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-VALID_KINDS = ("rule", "prompt")
+VALID_KINDS = ("rule", "prompt", "tool", "skill")
 ACTIVE_STATUSES = ("active",)
 
 
@@ -56,7 +56,15 @@ class EvolutionStore:
         self._now_fn = now_fn
         self._lock = threading.RLock()
         if not self.registry_path.is_file():
-            self._save_registry({"version": 1, "active": [], "history": []})
+            self._save_registry(
+                {
+                    "version": 1,
+                    "active": [],
+                    "history": [],
+                    "published_tools": [],
+                    "published_skills": [],
+                },
+            )
 
     def _now(self) -> datetime:
         return self._now_fn() if self._now_fn is not None else datetime.now(timezone.utc)
@@ -66,7 +74,13 @@ class EvolutionStore:
     # ------------------------------------------------------------------
     def _load_registry(self) -> dict[str, Any]:
         if not self.registry_path.is_file():
-            return {"version": 1, "active": [], "history": []}
+            return {
+                "version": 1,
+                "active": [],
+                "history": [],
+                "published_tools": [],
+                "published_skills": [],
+            }
         try:
             data = json.loads(self.registry_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -74,6 +88,8 @@ class EvolutionStore:
         data.setdefault("version", 1)
         data.setdefault("active", [])
         data.setdefault("history", [])
+        data.setdefault("published_tools", [])
+        data.setdefault("published_skills", [])
         return data
 
     def _save_registry(self, data: dict[str, Any]) -> None:
@@ -169,6 +185,7 @@ class EvolutionStore:
         rationale: str = "",
         evidence: list[str] | None = None,
         target: str = "",
+        artifact: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         kind = (kind or "").strip().lower()
         if kind not in VALID_KINDS:
@@ -196,6 +213,8 @@ class EvolutionStore:
                 "approved_at": "",
                 "rolled_back_at": "",
                 "reject_reason": "",
+                "artifact": artifact,
+                "disabled": False,
             }
             self._write_proposal(proposal)
         self.audit("proposal_created", proposal_id=pid, kind=kind, title=title)
@@ -290,25 +309,36 @@ class EvolutionStore:
                 raise ValueError("提案未通过评测门禁，不能批准生效")
             percent = max(0, min(100, int(canary_percent)))
             now = _now_iso(self._now())
+            registry = self._load_registry()
+            if proposal["kind"] in ("tool", "skill"):
+                from .tool_proposals import publish_proposal_artifact
+
+                registry = publish_proposal_artifact(
+                    self,
+                    proposal,
+                    registry,
+                    now=now,
+                )
             proposal["status"] = "active"
+            proposal["disabled"] = False
             proposal["canary_percent"] = percent
             proposal["approved_at"] = now
             proposal["rolled_back_at"] = ""
             self._write_proposal(proposal)
-            registry = self._load_registry()
-            registry["active"] = [
-                item for item in registry["active"] if item.get("id") != pid
-            ]
-            registry["active"].append(
-                {
-                    "id": pid,
-                    "kind": proposal["kind"],
-                    "title": proposal["title"],
-                    "content": proposal["content"],
-                    "canary_percent": percent,
-                    "activated_at": now,
-                },
-            )
+            if proposal["kind"] in ("rule", "prompt"):
+                registry["active"] = [
+                    item for item in registry["active"] if item.get("id") != pid
+                ]
+                registry["active"].append(
+                    {
+                        "id": pid,
+                        "kind": proposal["kind"],
+                        "title": proposal["title"],
+                        "content": proposal["content"],
+                        "canary_percent": percent,
+                        "activated_at": now,
+                    },
+                )
             registry["history"].append(
                 {"event": "approved", "id": pid, "at": now, "actor": actor}
             )
@@ -344,6 +374,7 @@ class EvolutionStore:
                 return proposal
             now = _now_iso(self._now())
             proposal["status"] = "rolled_back"
+            proposal["disabled"] = False
             proposal["rolled_back_at"] = now
             proposal["updated_at"] = now
             self._write_proposal(proposal)
@@ -351,6 +382,10 @@ class EvolutionStore:
             registry["active"] = [
                 item for item in registry["active"] if item.get("id") != pid
             ]
+            for key in ("published_tools", "published_skills"):
+                for item in registry.get(key) or []:
+                    if item.get("proposal_id") == pid:
+                        item["status"] = "rolled_back"
             registry["history"].append(
                 {"event": "rolled_back", "id": pid, "at": now, "reason": reason, "actor": actor}
             )
@@ -453,5 +488,28 @@ class EvolutionStore:
             for entry in prompts:
                 lines.append(f"### 补丁 {entry.get('id', '')}")
                 lines.append(str(entry.get("content") or ""))
+            blocks.append("\n".join(lines))
+        registry = self._load_registry()
+        tool_entries = [
+            e for e in registry.get("published_tools") or []
+            if e.get("status") == "active"
+        ]
+        skill_entries = [
+            e for e in registry.get("published_skills") or []
+            if e.get("status") == "active"
+        ]
+        if tool_entries:
+            lines = ["## 可用自进化工具（经人工确认，通过 evolved_tool_call 调用）"]
+            for entry in tool_entries:
+                lines.append(
+                    f"- {entry.get('name')}：{entry.get('description', '')}",
+                )
+            blocks.append("\n".join(lines))
+        if skill_entries:
+            lines = ["## 可用自进化技能（经人工确认，通过 evolved_skill_read 查看）"]
+            for entry in skill_entries:
+                lines.append(
+                    f"- {entry.get('name')}：{entry.get('description', '')}",
+                )
             blocks.append("\n".join(lines))
         return "\n\n".join(blocks)

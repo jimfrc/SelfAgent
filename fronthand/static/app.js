@@ -1216,9 +1216,12 @@
       main.className = 'memory-main';
       const meta = document.createElement('div');
       meta.className = 'memory-meta';
-      meta.textContent = '[' + p.id + '] ' + (p.kind === 'rule' ? '规则 L1' : '提示词 L2') +
-        ' · ' + (EVOLUTION_STATUS_LABELS[p.status] || p.status) +
-        (p.status === 'active' ? ' · 灰度 ' + (p.canary_percent || 100) + '%' : '');
+      const kindLabel = { rule: '规则 L1', prompt: '提示词 L2', tool: '工具 L4', skill: '技能 L3' }[p.kind] || p.kind;
+      const statusLabel = (p.status === 'active' && p.disabled) ? '已停用' : (EVOLUTION_STATUS_LABELS[p.status] || p.status);
+      meta.textContent = '[' + p.id + '] ' + kindLabel +
+        ' · ' + statusLabel +
+        (p.status === 'active' && !p.disabled && p.kind !== 'tool' && p.kind !== 'skill' ? ' · 灰度 ' + (p.canary_percent || 100) + '%' : '') +
+        (p.kind === 'tool' || p.kind === 'skill' ? ' · 沙箱发布' : '');
       const title = document.createElement('div');
       title.className = 'memory-content';
       title.textContent = p.title || '';
@@ -1241,7 +1244,13 @@
         const b = gate.baseline || {};
         const c = gate.candidate || {};
         if (gate.error) {
-          gateEl.textContent = '门禁评测失败：' + gate.error;
+          gateEl.textContent = '门禁失败：' + gate.error;
+        } else if (c.tests_total !== undefined) {
+          gateEl.textContent = '沙箱门禁 ' + (gate.passed ? '通过' : '未通过') +
+            ' · 测试 ' + (c.tests_passed || 0) + '/' + (c.tests_total || 0);
+        } else if (c.skill_name !== undefined) {
+          gateEl.textContent = '技能校验 ' + (gate.passed ? '通过' : '未通过') +
+            ' · 附件 ' + (c.files || 0) + ' 个 · ' + (c.chars || 0) + ' 字';
         } else {
           gateEl.textContent = '门禁 ' + (gate.passed ? '通过' : '未通过') +
             ' · 基线通过率 ' + Number(b.pass_rate || 0).toFixed(2) +
@@ -1278,6 +1287,22 @@
           catch (err) { toast('驳回失败：' + err.message, 'error'); }
         });
         actions.appendChild(no);
+      }
+      if (p.status === 'active' && (p.kind === 'tool' || p.kind === 'skill')) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button'; toggle.className = 'btn memory-btn';
+        toggle.textContent = p.disabled ? '启用' : '停用';
+        toggle.addEventListener('click', async () => {
+          try {
+            await api('/api/evolution/proposals/' + encodeURIComponent(p.id) + '/toggle', {
+              method: 'POST',
+              body: JSON.stringify({ enabled: !!p.disabled }),
+            });
+            toast((p.disabled ? '已启用 ' : '已停用 ') + p.id, 'ok');
+            openEvolutionPanel();
+          } catch (err) { toast('操作失败：' + err.message, 'error'); }
+        });
+        actions.appendChild(toggle);
       }
       if (p.status === 'active') {
         const rb = document.createElement('button');

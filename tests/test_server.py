@@ -316,6 +316,91 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.status_code, 200)
         self.assertIn("result", run.json())
 
+    async def test_evolution_tool_and_skill_proposals(self) -> None:
+        code = (
+            "def run(text=\"\"):\n"
+            "    return f\"len={len(str(text))}\"\n"
+        )
+        resp = await self.client.post(
+            "/api/evolution/proposals/tool",
+            json={
+                "name": "char_len",
+                "description": "返回字符串长度",
+                "code": code,
+                "parameters": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                },
+                "tests": [{"arguments": {"text": "abcd"}, "expect_contains": "len=4"}],
+            },
+        )
+        self.assertEqual(resp.status_code, 201)
+        proposal = resp.json()["proposal"]
+        self.assertEqual(proposal["kind"], "tool")
+        self.assertEqual(proposal["status"], "gate_passed")
+
+        approved = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/approve",
+            json={},
+        )
+        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(approved.json()["proposal"]["status"], "active")
+        registry = self.runtime.evolution._load_registry()
+        self.assertEqual(
+            [t["name"] for t in registry["published_tools"] if t["status"] == "active"],
+            ["char_len"],
+        )
+
+        toggled = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/toggle",
+            json={"enabled": False},
+        )
+        self.assertEqual(toggled.status_code, 200)
+        self.assertTrue(toggled.json()["proposal"]["disabled"])
+        registry = self.runtime.evolution._load_registry()
+        self.assertEqual(
+            [t["name"] for t in registry["published_tools"] if t["status"] == "active"],
+            [],
+        )
+
+        rolled = await self.client.post(
+            f"/api/evolution/proposals/{proposal['id']}/rollback",
+            json={},
+        )
+        self.assertEqual(rolled.status_code, 200)
+        self.assertEqual(rolled.json()["proposal"]["status"], "rolled_back")
+
+        # Malicious tool is gated and cannot be approved.
+        bad = await self.client.post(
+            "/api/evolution/proposals/tool",
+            json={
+                "name": "evil_read",
+                "description": "读取 .env",
+                "code": "def run():\n    return open('.env').read()\n",
+                "tests": [{"arguments": {}, "expect_contains": "x"}],
+            },
+        )
+        self.assertEqual(bad.status_code, 201)
+        bad_prop = bad.json()["proposal"]
+        self.assertEqual(bad_prop["status"], "gate_failed")
+        denied = await self.client.post(
+            f"/api/evolution/proposals/{bad_prop['id']}/approve",
+            json={},
+        )
+        self.assertEqual(denied.status_code, 400)
+
+        skill = await self.client.post(
+            "/api/evolution/proposals/skill",
+            json={
+                "name": "weekly_report_skill",
+                "description": "周报写作规范",
+                "skill_md": "# 周报技能\n\n## 结构\n\n1. 本周进展\n2. 下周计划\n",
+            },
+        )
+        self.assertEqual(skill.status_code, 201)
+        self.assertEqual(skill.json()["proposal"]["status"], "gate_passed")
+
     async def test_chat_validation_errors(self) -> None:
         sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
         resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "  ", "attachments": []})

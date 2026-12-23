@@ -48,6 +48,11 @@ from agent import __version__ as AGENT_VERSION  # noqa: E402
 from agent.agent_factory import Runtime  # noqa: E402
 from agent.config import Settings  # noqa: E402
 from agent.evolution import ReflectionScheduler  # noqa: E402
+from agent.evolution.tool_proposals import (  # noqa: E402
+    set_published_enabled,
+    submit_skill_proposal,
+    submit_tool_proposal,
+)
 from agent.session import ChatSession, SessionManager  # noqa: E402
 from agent.skills.knowledge.scripts.workspace.parsers import SUPPORTED_EXTENSIONS  # noqa: E402
 
@@ -513,6 +518,62 @@ def create_app(
         )
         return JSONResponse({"tasks": tasks})
 
+    async def submit_tool(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error("请求体必须是 JSON", 400)
+        name = str((body or {}).get("name") or "")
+        description = str((body or {}).get("description") or "")
+        code = str((body or {}).get("code") or "")
+        if not code:
+            return _json_error("缺少 code（工具源码）", 400)
+        proposal = submit_tool_proposal(
+            rt.evolution,
+            name=name,
+            description=description,
+            code=code,
+            parameters=(body or {}).get("parameters"),
+            tests=(body or {}).get("tests") or [],
+            title=str((body or {}).get("title") or ""),
+            rationale=str((body or {}).get("rationale") or ""),
+        )
+        return JSONResponse({"proposal": proposal}, status_code=201)
+
+    async def submit_skill(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        try:
+            body = await request.json()
+        except Exception:
+            return _json_error("请求体必须是 JSON", 400)
+        skill_md = str((body or {}).get("skill_md") or "")
+        if not skill_md:
+            return _json_error("缺少 skill_md", 400)
+        proposal = submit_skill_proposal(
+            rt.evolution,
+            name=str((body or {}).get("name") or ""),
+            description=str((body or {}).get("description") or ""),
+            skill_md=skill_md,
+            files=(body or {}).get("files") or {},
+            title=str((body or {}).get("title") or ""),
+            rationale=str((body or {}).get("rationale") or ""),
+        )
+        return JSONResponse({"proposal": proposal}, status_code=201)
+
+    async def toggle_proposal(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        pid = request.path_params["pid"]
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        enabled = bool((body or {}).get("enabled", True))
+        proposal = set_published_enabled(rt.evolution, pid, enabled)
+        if proposal is None:
+            return _json_error("提案不存在或不是已生效的工具/技能", 404)
+        return JSONResponse({"proposal": proposal})
+
     async def list_proposals(request: Request) -> Response:
         rt: Runtime = request.app.state.runtime
         status = request.query_params.get("status") or "all"
@@ -613,6 +674,9 @@ def create_app(
         Route("/api/tasks", list_tasks, methods=["GET"]),
         Route("/api/evolution/proposals", list_proposals, methods=["GET"]),
         Route("/api/evolution/run", run_reflection, methods=["POST"]),
+        Route("/api/evolution/proposals/tool", submit_tool, methods=["POST"]),
+        Route("/api/evolution/proposals/skill", submit_skill, methods=["POST"]),
+        Route("/api/evolution/proposals/{pid}/toggle", toggle_proposal, methods=["POST"]),
         Route("/api/evolution/proposals/{pid}/approve", approve_proposal, methods=["POST"]),
         Route("/api/evolution/proposals/{pid}/reject", reject_proposal, methods=["POST"]),
         Route("/api/evolution/proposals/{pid}/rollback", rollback_proposal, methods=["POST"]),

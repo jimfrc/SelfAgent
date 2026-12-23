@@ -29,6 +29,7 @@ from .middleware.router import ThinkingRouterMiddleware
 from .middleware.prefetch.search_client import FreshnessPrefetcher
 from .subagent.config.tools import build_subagent_tools
 from .tasks.middleware import ProactiveMiddleware
+from .tools.evolved import build_evolved_tools
 from .tools.memory import build_memory_tools
 from .tools.tasks import build_task_tools
 
@@ -90,6 +91,9 @@ def build_main_toolkit(
             timezone_label=runtime.settings.timezone,
         ),
     )
+    evolution = getattr(runtime, "evolution", None)
+    if evolution is not None:
+        tools.extend(build_evolved_tools(evolution))
     return Toolkit(tools=tools)
 
 
