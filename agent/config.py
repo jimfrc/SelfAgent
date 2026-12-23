@@ -111,6 +111,11 @@ class Settings:
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
 
+    # Grsai judge model (evaluation / RSI reflection only)
+    grsai_api_key: str = ""
+    grsai_base_url: str = "https://api.grsai.com/v1/chat/completions"
+    grsai_judge_model: str = "gpt-6.2-sol"
+
     # Alibaba Bailian decision model (knowledge-base material reranking)
     decision_enabled: bool = True
     dashscope_workspace_id: str = ""
@@ -196,6 +201,12 @@ class Settings:
                 "DEEPSEEK_BASE_URL",
                 "https://api.deepseek.com",
             ),
+            grsai_api_key=_env_str("GRSAI_API_KEY", ""),
+            grsai_base_url=_env_str(
+                "GRSAI_BASE_URL",
+                "https://api.grsai.com/v1/chat/completions",
+            ),
+            grsai_judge_model=_env_str("GRSAI_JUDGE_MODEL", "gpt-6.2-sol"),
             decision_enabled=_env_bool("AGENT_DECISION_ENABLED", True),
             dashscope_workspace_id=_env_str("DASHSCOPE_WORKSPACE_ID", ""),
             decision_region=_env_str("DASHSCOPE_DECISION_REGION", "cn-beijing"),
@@ -258,6 +269,10 @@ class Settings:
                 "workspace_configured": bool(
                     self.dashscope_workspace_id or self.decision_endpoint
                 ),
+            },
+            "judge": {
+                "configured": bool(self.grsai_api_key),
+                "model": self.grsai_judge_model,
             },
             "timezone": self.timezone,
         }

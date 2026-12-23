@@ -338,6 +338,38 @@ def create_app(
         }.get(target.suffix.lower(), "application/octet-stream")
         return FileResponse(target, media_type=media_type, filename=target.name)
 
+    async def list_memory(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        scope = request.query_params.get("scope") or None
+        status = request.query_params.get("status") or "all"
+        try:
+            limit = int(request.query_params.get("limit") or 100)
+        except ValueError:
+            limit = 100
+        memories = rt.memory.list_memories(
+            scope=scope,
+            status=status,
+            limit=max(1, min(limit, 500)),
+        )
+        return JSONResponse(
+            {"memories": memories, "stats": rt.memory.stats()},
+        )
+
+    async def confirm_memory(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        mid = request.path_params["mid"]
+        record = rt.memory.confirm(mid)
+        if record is None:
+            return _json_error("记忆条目不存在或已删除", 404)
+        return JSONResponse({"memory": record})
+
+    async def forget_memory(request: Request) -> Response:
+        rt: Runtime = request.app.state.runtime
+        mid = request.path_params["mid"]
+        if not rt.memory.forget(mid):
+            return _json_error("记忆条目不存在", 404)
+        return JSONResponse({"ok": True})
+
     routes = [
         Route("/", index, methods=["GET"]),
         Route("/api/health", health, methods=["GET"]),
@@ -349,6 +381,9 @@ def create_app(
         Route("/api/sessions/{sid}/chat", chat, methods=["POST"]),
         Route("/api/sessions/{sid}/cancel", cancel, methods=["POST"]),
         Route("/api/subagents", list_subagents, methods=["GET"]),
+        Route("/api/memory", list_memory, methods=["GET"]),
+        Route("/api/memory/{mid}", forget_memory, methods=["DELETE"]),
+        Route("/api/memory/{mid}/confirm", confirm_memory, methods=["POST"]),
         Route("/api/outputs/{path:path}", get_output, methods=["GET"]),
         Mount("/static", app=StaticFiles(directory=str(STATIC_DIR)), name="static"),
     ]

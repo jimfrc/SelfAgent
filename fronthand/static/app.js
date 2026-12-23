@@ -16,6 +16,10 @@
     healthWarn: $('health-warn'),
     topbarTitle: $('topbar-title'),
     dictPill: $('dict-pill'),
+    memoryBtn: $('memory-btn'),
+    memoryModal: $('memory-modal'),
+    memoryList: $('memory-list'),
+    memoryClose: $('memory-close'),
     themeBtn: $('theme-btn'),
     menuBtn: $('menu-btn'),
     messages: $('messages'),
@@ -52,6 +56,10 @@
     dictionary_compute: '量化计算',
     dictionary_quantify: '量化分析',
     reference_read: '读取模板/参考',
+    memory_save: '记住信息',
+    memory_search: '检索长期记忆',
+    memory_list: '查看长期记忆',
+    memory_forget: '忘记信息',
   };
 
   const MODE_LABELS = { simple: '简单档', medium: '中等档', complex: '复杂档' };
@@ -1132,6 +1140,12 @@
       uploadFiles(ev.dataTransfer.files);
     });
 
+    els.memoryBtn?.addEventListener('click', openMemoryPanel);
+    els.memoryClose?.addEventListener('click', () => { els.memoryModal.hidden = true; });
+    els.memoryModal?.addEventListener('click', (ev) => {
+      if (ev.target === els.memoryModal) els.memoryModal.hidden = true;
+    });
+
     // Example prompt cards.
     document.querySelectorAll('.example-card').forEach((card) => {
       card.addEventListener('click', () => {
@@ -1145,6 +1159,83 @@
     // Keep scrolled to bottom on resize.
     window.addEventListener('resize', () => {
       if (isNearBottom()) scrollToBottom(true);
+    });
+  }
+
+  // ---------------------------------------------------------------------
+  // Long-term memory panel
+  // ---------------------------------------------------------------------
+  async function openMemoryPanel() {
+    els.memoryModal.hidden = false;
+    els.memoryList.innerHTML = '<div class="memory-empty">加载中…</div>';
+    try {
+      const data = await api('/api/memory?status=all&limit=200');
+      renderMemoryList(data.memories || []);
+    } catch (err) {
+      els.memoryList.innerHTML = '';
+      const msg = document.createElement('div');
+      msg.className = 'memory-empty';
+      msg.textContent = '加载失败：' + err.message;
+      els.memoryList.appendChild(msg);
+    }
+  }
+
+  function renderMemoryList(items) {
+    els.memoryList.innerHTML = '';
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'memory-empty';
+      empty.textContent = '还没有长期记忆。对助手说“请记住……”即可开始。';
+      els.memoryList.appendChild(empty);
+      return;
+    }
+    items.forEach((item) => {
+      const row = document.createElement('div');
+      row.className = 'memory-item memory-status-' + (item.status || 'active');
+      const main = document.createElement('div');
+      main.className = 'memory-main';
+      const meta = document.createElement('div');
+      meta.className = 'memory-meta';
+      meta.textContent = '[' + item.id + '] ' + item.type + ' · ' + item.status +
+        ' · 置信度 ' + Number(item.confidence || 0).toFixed(2);
+      const content = document.createElement('div');
+      content.className = 'memory-content';
+      content.textContent = item.content;
+      main.appendChild(meta);
+      main.appendChild(content);
+      row.appendChild(main);
+      const actions = document.createElement('div');
+      actions.className = 'memory-actions';
+      if (item.status === 'candidate') {
+        const ok = document.createElement('button');
+        ok.className = 'btn btn-primary memory-btn';
+        ok.type = 'button';
+        ok.textContent = '确认';
+        ok.addEventListener('click', async () => {
+          try {
+            await api('/api/memory/' + encodeURIComponent(item.id) + '/confirm', { method: 'POST' });
+            toast('已确认记忆 ' + item.id, 'success');
+            openMemoryPanel();
+          } catch (err) { toast('确认失败：' + err.message, 'error'); }
+        });
+        actions.appendChild(ok);
+      }
+      if (item.status !== 'deleted') {
+        const del = document.createElement('button');
+        del.className = 'btn memory-btn';
+        del.type = 'button';
+        del.textContent = '删除';
+        del.addEventListener('click', async () => {
+          try {
+            await api('/api/memory/' + encodeURIComponent(item.id), { method: 'DELETE' });
+            toast('已删除记忆 ' + item.id, 'success');
+            openMemoryPanel();
+          } catch (err) { toast('删除失败：' + err.message, 'error'); }
+        });
+        actions.appendChild(del);
+      }
+      row.appendChild(actions);
+      els.memoryList.appendChild(row);
     });
   }
 

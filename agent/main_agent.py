@@ -23,10 +23,12 @@ from agentscope.state import AgentState
 from agentscope.tool import Toolkit
 
 from .config import AgentNotConfiguredError
+from .memory.middleware import MemoryRecallMiddleware
 from .middleware.prefetch import FreshnessPrefetchMiddleware
 from .middleware.router import ThinkingRouterMiddleware
 from .middleware.prefetch.search_client import FreshnessPrefetcher
 from .subagent.config.tools import build_subagent_tools
+from .tools.memory import build_memory_tools
 
 MAIN_SYSTEM_PROMPT = """你是本系统的主助手（main_assistant），负责理解用户需求、直接回答简单问题，并把专业任务委派给并列的子 Agent。
 
@@ -68,8 +70,9 @@ def _missing_key_message(settings: Any) -> str:
 
 
 def build_main_toolkit(runtime: Any, models: Any) -> Toolkit:
-    """Main agent toolkit: delegation tools for all registered sub-agents."""
+    """Main agent toolkit: delegation tools + long-term memory tools."""
     tools = build_subagent_tools(runtime.subagents, runtime)
+    tools.extend(build_memory_tools(runtime.memory, scope="user:default"))
     return Toolkit(tools=tools)
 
 
@@ -134,8 +137,19 @@ def build_main_middlewares(runtime: Any, models: Any) -> list[Any]:
         history_budget=prefetch_budget,
         timezone_label=settings.timezone,
     )
+    mem_cfg = dict(getattr(runtime, "memory_config", {}) or {})
+    recall = MemoryRecallMiddleware(
+        runtime.memory,
+        scope="user:default",
+        top_k=int(mem_cfg.get("recall_top_k", 5)),
+        max_chars=int(mem_cfg.get("recall_max_chars", 600)),
+        enabled=bool(mem_cfg.get("enabled", True)),
+    )
     # Outer first, router inner: Router handles ReplyStartEvent first,
     # writes the decision and switches model; Prefetch reads it next.
+    # Memory recall sits outermost so it snapshots the question before the
+    # router/prefetch middlewares run.
+    middlewares.append(recall)
     middlewares.append(prefetch)
     middlewares.append(router)
     return middlewares

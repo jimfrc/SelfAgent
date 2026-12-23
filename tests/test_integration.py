@@ -175,7 +175,17 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("subagent_run", system_prompt)
         self.assertNotIn("<agent-skills>", system_prompt)
         tool_names = {t["function"]["name"] for t in first_call["tools"]}
-        self.assertEqual(tool_names, {"subagent_list", "subagent_run"})
+        self.assertEqual(
+            tool_names,
+            {
+                "subagent_list",
+                "subagent_run",
+                "memory_save",
+                "memory_search",
+                "memory_list",
+                "memory_forget",
+            },
+        )
 
         # Knowledge sub-agent: own skills + attachment/dictionary/reference tools.
         knowledge_call = self.standard.calls[1]
@@ -210,8 +220,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
             agent.state.middle_context["ThinkingRouterMiddleware"][reply_id]["mode"],
             "medium",
         )
-        prefetch_mw = agent._reply_middlewares[0]
-        self.assertIsInstance(prefetch_mw, FreshnessPrefetchMiddleware)
+        prefetch_mw = next(
+            mw for mw in agent._reply_middlewares
+            if isinstance(mw, FreshnessPrefetchMiddleware)
+        )
         self.assertEqual(prefetch_mw.active_brief_count(), 0)
 
         # ---- context keeps visible conversation only; clean history is clean ----

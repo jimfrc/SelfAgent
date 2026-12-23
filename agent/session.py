@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import shutil
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,7 +47,9 @@ from agentscope.state import AgentState
 
 from .agent_factory import Runtime
 from .config import AgentNotConfiguredError
+from .evolution import build_trace, classify_feedback, make_trace_id
 from .history import format_attachment_placeholder
+from .memory import capture_turn
 
 
 def _now_iso() -> str:
@@ -255,6 +258,28 @@ class ChatSession:
                 yield {"type": "done"}
                 return
 
+            # Feedback on the previous turn (accepted / corrected / reasked).
+            feedback, correction = "none", ""
+            pending = self.meta.get("pending_trace")
+            if isinstance(pending, dict) and (text or "").strip():
+                feedback, correction = classify_feedback(
+                    text,
+                    prev_goal=str(pending.get("goal") or ""),
+                    prev_reply=str(pending.get("reply") or ""),
+                )
+                if feedback != "none":
+                    try:
+                        self.runtime.trajectories.record_feedback(
+                            str(pending.get("trace_id") or ""),
+                            feedback,
+                            correction=correction,
+                            session_id=self.id,
+                        )
+                    except Exception:  # pragma: no cover - disk issues
+                        logger.exception("failed to record feedback")
+            trace_id = make_trace_id()
+            started_monotonic = time.monotonic()
+
             # Record the user message for the UI transcript.
             user_entry = {
                 "role": "user",
@@ -276,6 +301,7 @@ class ChatSession:
                 "items": [],
                 "route": None,
                 "prefetch": None,
+                "memory": None,
                 "finished_reason": None,
                 "error": None,
                 "usage": {
@@ -299,6 +325,7 @@ class ChatSession:
                         assistant["reply_id"] = event.reply_id
                         assistant["route"] = event.metadata.get("route")
                         assistant["prefetch"] = event.metadata.get("prefetch")
+                        assistant["memory"] = event.metadata.get("memory")
                         yield {
                             "type": "start",
                             "reply_id": event.reply_id,
@@ -506,11 +533,104 @@ class ChatSession:
             if items or assistant["route"] or assistant["error"]:
                 self.transcript.append(assistant)
             self.state = agent.state
+
+            # Experience trajectory (P0) + long-term memory capture (P1).
+            assistant_text = "\n".join(
+                str(item.get("text") or "")
+                for item in items
+                if item.get("kind") == "text"
+            ).strip()
+            try:
+                self._record_trace(
+                    trace_id=trace_id,
+                    user_text=text,
+                    assistant=assistant,
+                    assistant_text=assistant_text,
+                    started_monotonic=started_monotonic,
+                )
+            except Exception:  # pragma: no cover - disk/model issues
+                logger.exception("failed to record trajectory")
+            try:
+                capture_turn(
+                    self.runtime.memory,
+                    session_id=self.id,
+                    turn_id=trace_id,
+                    user_text=text,
+                    feedback=feedback,
+                    correction=correction,
+                    recalled_ids=list(
+                        (assistant.get("memory") or {}).get("recalled") or [],
+                    )
+                    if isinstance(assistant.get("memory"), dict)
+                    else [],
+                )
+                self.runtime.memory.prune()
+            except Exception:  # pragma: no cover - memory failures never break chat
+                logger.exception("failed to capture memories")
             try:
                 self.save()
             except Exception:  # pragma: no cover - disk issues
                 logger.exception("failed to persist session %s", self.id)
             yield {"type": "done"}
+
+    def _record_trace(
+        self,
+        *,
+        trace_id: str,
+        user_text: str,
+        assistant: dict[str, Any],
+        assistant_text: str,
+        started_monotonic: float,
+    ) -> None:
+        """Build and append a structured trajectory for this turn."""
+        tool_calls: list[dict[str, Any]] = []
+        subagent_calls: list[dict[str, Any]] = []
+        for item in assistant.get("items") or []:
+            if item.get("kind") != "tool":
+                continue
+            state = str(item.get("state") or "")
+            ok = state in {"success", "ok", "completed"} or state == ""
+            tool_calls.append(
+                {"name": item.get("name"), "ok": ok, "state": state},
+            )
+            if item.get("name") == "subagent_run":
+                try:
+                    arguments = json.loads(item.get("input") or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    arguments = {}
+                subagent_calls.append(
+                    {
+                        "agent": str(arguments.get("agent") or ""),
+                        "task": str(arguments.get("task") or "")[:200],
+                        "ok": ok,
+                        "output_chars": len(str(item.get("output") or "")),
+                    },
+                )
+        usage = assistant.get("usage") or {}
+        errors = []
+        if isinstance(assistant.get("error"), dict):
+            errors.append(str(assistant["error"].get("message") or ""))
+        trace = build_trace(
+            trace_id=trace_id,
+            session_id=self.id,
+            goal=user_text,
+            route=assistant.get("route") or {},
+            memory=assistant.get("memory") or {},
+            subagent_calls=subagent_calls,
+            tool_calls=tool_calls,
+            outcome={"user_feedback": None, "correction": "", "errors": errors},
+            cost={
+                "tokens_in": int(usage.get("input_tokens") or 0),
+                "tokens_out": int(usage.get("output_tokens") or 0),
+                "wall_ms": int((time.monotonic() - started_monotonic) * 1000),
+            },
+        )
+        self.runtime.trajectories.record_trace(trace)
+        self.meta["pending_trace"] = {
+            "trace_id": trace_id,
+            "goal": (user_text or "")[:300],
+            "reply": assistant_text[:500],
+        }
 
     @staticmethod
     def _find_item(

@@ -14,6 +14,7 @@ from agent.config import (
     DEFAULT_SKILLS_DIR,
     Settings,
 )
+from agent.memory import MemoryRecallMiddleware
 from agent.middleware.prefetch import FreshnessPrefetchMiddleware
 from agent.middleware.router import ThinkingRouterMiddleware
 
@@ -78,9 +79,10 @@ class DeepSeekProviderTests(unittest.TestCase):
 
         agent = runtime.build_agent()
         self.assertIs(agent.model, runtime.models.standard)
-        # Middleware order stays [prefetch(outer), router(inner)].
-        self.assertEqual(len(agent._reply_middlewares), 2)
-        prefetch, router = agent._reply_middlewares
+        # Middleware order stays [recall(outer), prefetch, router(inner)].
+        self.assertEqual(len(agent._reply_middlewares), 3)
+        recall, prefetch, router = agent._reply_middlewares
+        self.assertIsInstance(recall, MemoryRecallMiddleware)
         self.assertIsInstance(prefetch, FreshnessPrefetchMiddleware)
         self.assertIsInstance(router, ThinkingRouterMiddleware)
         # DeepSeek has no enable_search → prefetcher disabled, rule stays.

@@ -172,6 +172,32 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         missing = await self.client.get(f"/api/sessions/{sid}")
         self.assertEqual(missing.status_code, 404)
 
+    async def test_memory_endpoints(self) -> None:
+        mem = self.runtime.memory.add_memory(
+            content="用户偏好标准会议纪要模板",
+            type="preference",
+            confidence=0.9,
+            source="user_stated",
+        )
+        listed = (await self.client.get("/api/memory?status=all")).json()
+        self.assertTrue(any(m["id"] == mem["id"] for m in listed["memories"]))
+        self.assertGreaterEqual(listed["stats"].get("active", 0), 1)
+
+        cand = self.runtime.memory.add_memory(
+            content="用户可能希望输出 SVG",
+            type="preference",
+            confidence=0.6,
+            source="agent_inferred",
+        )
+        confirmed = await self.client.post(f"/api/memory/{cand['id']}/confirm")
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(confirmed.json()["memory"]["status"], "active")
+
+        deleted = await self.client.delete(f"/api/memory/{mem['id']}")
+        self.assertEqual(deleted.status_code, 200)
+        missing = await self.client.delete(f"/api/memory/{mem['id']}")
+        self.assertEqual(missing.status_code, 404)
+
     async def test_chat_validation_errors(self) -> None:
         sid = (await self.client.post("/api/sessions")).json()["session"]["id"]
         resp = await self.client.post(f"/api/sessions/{sid}/chat", json={"text": "  ", "attachments": []})
